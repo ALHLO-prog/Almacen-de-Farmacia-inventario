@@ -1,14 +1,13 @@
 import Box from '@mui/material/Box'
-import Stack from '@mui/material/Stack'
 import { DataGrid } from '@mui/x-data-grid'
-import pedidos from '../../JSON/pedidos.json'
 
-function CompletadoTabla({ data, isLoading, isError, error }) {
+function CompletadoTabla({ data, isLoading }) {
   const columns = [
     {
       field: 'nombre_medicamento',
       headerName: 'Medicamento',
-      width: 150,
+      minWidth: 140,
+      flex: 1.3,
       resizable: false,
       editable: false,
       disableColumnMenu: true
@@ -16,7 +15,8 @@ function CompletadoTabla({ data, isLoading, isError, error }) {
     {
       field: 'codigo_lote',
       headerName: 'Lote',
-      width: 150,
+      minWidth: 100,
+      flex: 0.9,
       resizable: false,
       editable: false,
       disableColumnMenu: true,
@@ -25,7 +25,8 @@ function CompletadoTabla({ data, isLoading, isError, error }) {
     {
       field: 'cantidad',
       headerName: 'Cantidad',
-      width: 150,
+      minWidth: 90,
+      flex: 0.6,
       resizable: false,
       editable: false,
       disableColumnMenu: true,
@@ -33,8 +34,9 @@ function CompletadoTabla({ data, isLoading, isError, error }) {
     },
     {
       field: 'fecha',
-      headerName: 'Fecha de Pedido',
-      width: 150,
+      headerName: 'Fecha',
+      minWidth: 105,
+      flex: 0.8,
       resizable: false,
       editable: false,
       disableColumnMenu: true
@@ -43,18 +45,22 @@ function CompletadoTabla({ data, isLoading, isError, error }) {
 
   return (
     <Box sx={{ width: '100%' }}>
-      <Stack direction='row' spacing={1} sx={{ mb: 1 }}></Stack>
-      <div style={{ display: 'flex', flexDirection: 'column' }}>
-        <DataGrid
-          columns={columns}
-          rows={data}
-          loading={isLoading}
-          error={isError ? error : null}
-          hideFooterPagination={true}
-          pagination={false}
-          hideFooter
-        />
-      </div>
+      <DataGrid
+        columns={columns}
+        rows={Array.isArray(data) ? data : []}
+        loading={isLoading}
+        hideFooterPagination
+        pagination={false}
+        hideFooter
+        localeText={{
+          noRowsLabel: 'No hay pedidos completados'
+        }}
+        sx={{
+          border: 0,
+          minHeight: 160,
+          '& .MuiDataGrid-columnHeaders': { bgcolor: '#f9fafb' }
+        }}
+      />
     </Box>
   )
 }

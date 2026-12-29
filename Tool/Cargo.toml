@@ -1,0 +1,18 @@
+[package]
+name = "farmacia-control"
+version = "0.1.0"
+edition = "2021"
+description = "Panel de escritorio minimalista para controlar el servidor del Almacén de Farmacia HLO"
+
+[dependencies]
+eframe = "0.31"
+open = "5"
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2.12", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1

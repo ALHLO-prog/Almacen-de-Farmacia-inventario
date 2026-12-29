@@ -1,37 +1,57 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { pedidosApi } from '../api/endpoints.js'
 
-const URL_BASE = import.meta.env.VITE_API_URL
-
-const fetchReqs = async () => {
-  const response = await fetch(URL_BASE + '/pedido/por-fecha')
-  if (!response.ok) throw new Error('Hubo un error con las solicitudes')
-  return response.json()
-}
-
-const createNewReq = async (newReqData) => {
-  const response = await fetch(URL_BASE + '/pedido/add-bulk', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(newReqData)
-  })
-  if (!response.ok) throw new Error('Hubo un error al crear el pedido')
-  return response.json()
-}
-
-export const useReqQuery = () => {
+export const useReqQuery = (filters) => {
   const queryClient = useQueryClient()
-  const { data, isLoading, isError: isNewReqError, error: newReqError } = useQuery({
-    queryKey: ['pedidos'],
-    queryFn: fetchReqs
+
+  const query = useQuery({
+    queryKey: ['pedidos', filters ?? {}],
+    queryFn: () => pedidosApi.list(filters)
   })
-  const { mutate, isError, error, isPending, isSuccess } = useMutation({
-    mutationFn: (newReqData) => createNewReq(newReqData),
+
+  const createBulk = useMutation({
+    mutationFn: (payload) => pedidosApi.createBulk(payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pedidos'] })
     }
   })
-  return { data, isLoading, isError, error, mutate, isNewReqError, newReqError, isPending, isSuccess }
-}
 
+  const updateCantidad = useMutation({
+    mutationFn: (payload) => pedidosApi.updateCantidad(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pedidos'] })
+    }
+  })
+
+  const acceptBulk = useMutation({
+    mutationFn: (movimientos) => pedidosApi.acceptBulk(movimientos),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pedidos'] })
+      queryClient.invalidateQueries({ queryKey: ['lotes'] })
+      queryClient.invalidateQueries({ queryKey: ['registros'] })
+    }
+  })
+
+  const rejectPedido = useMutation({
+    mutationFn: (payload) => pedidosApi.reject(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pedidos'] })
+    }
+  })
+
+  return {
+    data: query.data ?? [],
+    isLoading: query.isLoading,
+    isError: query.isError,
+    error: query.error,
+    mutate: createBulk.mutate,
+    mutateAsync: createBulk.mutateAsync,
+    isNewReqError: createBulk.isError,
+    newReqError: createBulk.error,
+    isPending: createBulk.isPending,
+    isSuccess: createBulk.isSuccess,
+    updateCantidad,
+    acceptBulk,
+    rejectPedido
+  }
+}

@@ -1,4 +1,39 @@
+# Dependencies
 **/node_modules/
-/database/
+
+# Environment variables (keep example templates)
 .env
 **/.env
+!.env.example
+!**/.env.example
+server config/server.env
+
+# SQLite / database data & backups
+/database/
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.bak
+
+# Go backend build artifacts
+backend/bin/
+*.exe
+
+# Rust desktop tool build artifacts & local prefs
+Tool/target/
+Tool/tool_config.json
+
+# Frontend build output
+frontend/dist/
+frontend/dist-ssr/
+
+# Exports & logs
+*.xlsx
+*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db

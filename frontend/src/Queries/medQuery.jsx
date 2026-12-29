@@ -1,57 +1,31 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-
-const URL_BASE = import.meta.env.VITE_API_URL
-
-const fetchMeds = async () => {
-  const response = await fetch(URL_BASE + '/med')
-  if (!response.ok) throw new Error('Hubo un error con los medicamentos')
-  return response.json()
-}
-
-const createNewMed = async (newMedData) => {
-  const response = await fetch(URL_BASE + '/med/add', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(newMedData)
-  })
-  if (!response.ok) throw new Error('Hubo un error al crear el medicamento')
-  return response.json()
-}
+import { medsApi } from '../api/endpoints.js'
 
 export const useMedQuery = () => {
   const queryClient = useQueryClient()
-  const {
-    data,
-    isLoading,
-    isError: isMedError,
-    error: medError
-  } = useQuery({
+
+  const query = useQuery({
     queryKey: ['medicamentos'],
-    queryFn: fetchMeds
+    queryFn: () => medsApi.list()
   })
 
-  const {
-    mutate,
-    isError: isNewMedError,
-    error: newMedError,
-    isPending
-  } = useMutation({
-    mutationFn: (newMedData) => createNewMed(newMedData),
+  const mutation = useMutation({
+    mutationFn: (newMedData) => medsApi.create(newMedData),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['medicamentos'] })
     }
   })
 
   return {
-    data,
-    isLoading,
-    isMedError,
-    medError,
-    mutate,
-    isNewMedError,
-    newMedError,
-    isPending
+    data: query.data ?? [],
+    isLoading: query.isLoading,
+    isMedError: query.isError,
+    medError: query.error,
+    mutate: mutation.mutate,
+    mutateAsync: mutation.mutateAsync,
+    isNewMedError: mutation.isError,
+    newMedError: mutation.error,
+    isPending: mutation.isPending,
+    resetNewMed: mutation.reset
   }
 }

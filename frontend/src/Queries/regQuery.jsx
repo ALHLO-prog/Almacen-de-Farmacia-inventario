@@ -1,18 +1,35 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { registrosApi } from '../api/endpoints.js'
 
-const URL_BASE = import.meta.env.VITE_API_URL
+export const useRegQuery = (params) => {
+  const queryClient = useQueryClient()
 
-const fetchRegs = async () => {
-  const response = await fetch(URL_BASE + '/registro')
-  if (!response.ok) throw new Error('Hubo un error con los registros')
-  return response.json()
-}
-
-export const useRegQuery = () => {
-  const { data, isLoading, isError, error } = useQuery({
-    queryKey: ['registros'],
-    queryFn: fetchRegs
+  const query = useQuery({
+    queryKey: ['registros', params ?? {}],
+    queryFn: () => registrosApi.list(params)
   })
 
-  return { data, isLoading, isError, error }
+  const directMovement = useMutation({
+    mutationFn: (payload) => registrosApi.createDirectMovement(payload),
+    onSuccess: (result) => {
+      queryClient.invalidateQueries({ queryKey: ['lotes', result.lote.medicamento_id] })
+      queryClient.invalidateQueries({ queryKey: ['registros'] })
+    }
+  })
+
+  const updateNota = useMutation({
+    mutationFn: (payload) => registrosApi.updateNota(payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['registros'] })
+    }
+  })
+
+  return {
+    data: query.data ?? [],
+    isLoading: query.isLoading,
+    isError: query.isError,
+    error: query.error,
+    directMovement,
+    updateNota
+  }
 }

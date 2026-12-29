@@ -1,0 +1,27 @@
+{
+	admin off
+	auto_https off
+}
+
+# Listens on all hosts (LAN IP, localhost, farmacia.local, or custom DNS domain)
+# without forcing HTTPS so mobile devices and PCs on the local network connect cleanly.
+:{$PROXY_PORT:8080} {
+	header {
+		X-App-Domain "{$APP_DOMAIN:farmacia.local}"
+		-Server
+	}
+
+	# Server-Sent Events must never be buffered or compressed.
+	@sse path /api/events
+	handle @sse {
+		reverse_proxy 127.0.0.1:{$PORT:3000} {
+			flush_interval -1
+		}
+	}
+
+	# API and static SPA assets benefit from gzip/zstd compression over Wi-Fi.
+	handle {
+		encode gzip zstd
+		reverse_proxy 127.0.0.1:{$PORT:3000}
+	}
+}

@@ -1,54 +1,33 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-
-const URL_BASE = import.meta.env.VITE_API_URL
-
-const fetchLotes = async (medId) => {
-  const response = await fetch(URL_BASE + `/lote/med/${medId}`)
-  if (!response.ok) throw new Error('Hubo un error con los lotes')
-  return response.json()
-}
-
-const createNewLote = async (newLoteData) => {
-  const response = await fetch(URL_BASE + '/lote/add', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(newLoteData)
-  })
-  if (!response.ok) throw new Error('Hubo un error al crear el lote')
-  return response.json()
-}
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { lotesApi } from '../api/endpoints.js'
 
 export const useLoteQuery = (medId) => {
   const queryClient = useQueryClient()
-  const { data, isLoading, isError, error } = useQuery({
+
+  const query = useQuery({
     queryKey: ['lotes', medId],
-    queryFn: () => fetchLotes(medId),
-    enabled: !!medId
+    queryFn: () => lotesApi.listByMed(medId),
+    enabled: Boolean(medId)
   })
 
-  const {
-      mutate,
-      isError: isNewLoteError,
-      error: newLoteError,
-      isPending
-    } = useMutation({
-      mutationFn: (newLoteData) => createNewLote(newLoteData),
-      onSuccess: () => {
-        queryClient.invalidateQueries({ queryKey: ['lotes', medId] })
-      }
-    })
-
+  const mutation = useMutation({
+    mutationFn: (newLoteData) => lotesApi.create(newLoteData),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['lotes', medId] })
+      queryClient.invalidateQueries({ queryKey: ['registros'] })
+    }
+  })
 
   return {
-    data,
-    isLoading,
-    isError,
-    error,
-    mutate,
-    isNewLoteError,
-    newLoteError,
-    isPending
+    data: query.data ?? [],
+    isLoading: query.isLoading,
+    isError: query.isError,
+    error: query.error,
+    mutate: mutation.mutate,
+    mutateAsync: mutation.mutateAsync,
+    isNewLoteError: mutation.isError,
+    newLoteError: mutation.error,
+    isPending: mutation.isPending,
+    resetNewLote: mutation.reset
   }
 }

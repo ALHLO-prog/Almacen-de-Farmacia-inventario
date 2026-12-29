@@ -1,211 +1,463 @@
-import { useState, useEffect } from 'react'
-import Drawer from '@mui/material/Drawer'
-import AppBar from '@mui/material/AppBar'
-import Box from '@mui/material/Box'
-import Toolbar from '@mui/material/Toolbar'
-import Button from '@mui/material/Button'
-import IconButton from '@mui/material/IconButton'
+import { useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import AccountCircleIcon from '@mui/icons-material/AccountCircle'
-import AddIcon from '@mui/icons-material/Add';
-import { useUser } from '../context/useUser'
-import TextField from '@mui/material/TextField'
-import Autocomplete from '@mui/material/Autocomplete'
-import { useMedQuery } from '../Queries/medQuery'
-import { useLoteQuery } from '../Queries/lotQuery'
-import Select from '@mui/material/Select'
-import { Divider, FormControl, Input, InputLabel, List, ListItem, ListItemText, MenuItem, Typography } from '@mui/material'
-import { useUI } from '../context/UI'
-import { useReqQuery } from '../Queries/reqQuery'
+import AddIcon from '@mui/icons-material/Add'
+import CloseIcon from '@mui/icons-material/Close'
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined'
+import LogoutIcon from '@mui/icons-material/Logout'
+import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined'
+import {
+  Alert,
+  AppBar,
+  Autocomplete,
+  Badge,
+  Box,
+  Button,
+  Divider,
+  Drawer,
+  FormControl,
+  IconButton,
+  InputLabel,
+  List,
+  ListItem,
+  ListItemText,
+  MenuItem,
+  Select,
+  TextField,
+  Toolbar,
+  Tooltip,
+  Typography,
+  useMediaQuery,
+  useTheme
+} from '@mui/material'
+import SolicitudesDialog from './SolicitudesDialog.jsx'
+import { useAuthMutations, useRequestsQuery } from '../Queries/authQuery.jsx'
+import { useLoteQuery } from '../Queries/lotQuery.jsx'
+import { useMedQuery } from '../Queries/medQuery.jsx'
+import { useReqQuery } from '../Queries/reqQuery.jsx'
+import { useUI } from '../context/UI.jsx'
+import { useUser } from '../context/useUser.jsx'
 
-function Nav() {
-  const { user } = useUser()
-  const [open, setOpen] = useState(false)
-  const [selectedMed, setSelectedMed] = useState({
-    med: '',
-    lote: '',
-    cantidad: 0
-  })
+const ROUTE_TITLES = {
+  '/inventario': 'Inventario de medicamentos',
+  '/pedidos': 'Pedidos',
+  '/registros': 'Registros de movimientos'
+}
+
+function OrderDrawer({ open, onClose }) {
+  const theme = useTheme()
+  const isDesktop = useMediaQuery(theme.breakpoints.up('md'))
+
+  const [selectedMed, setSelectedMed] = useState(null)
+  const [selectedLoteId, setSelectedLoteId] = useState('')
+  const [cantidad, setCantidad] = useState('')
+  const [localError, setLocalError] = useState('')
+
   const { data: medData } = useMedQuery()
-  const { data: loteData } = useLoteQuery(selectedMed?.med?.id)
-  const { mutate: createReq, isSuccess } = useReqQuery()
-  const { formatDate, menuOpen, toggleMenu, setPedidoUser, setPedidoDate, setPedidoData, pedidoData, menuPedido, setMenuPedido, setInitialPedidoData, setInitialMenuPedido } = useUI()
-  useEffect(() => {
-    setPedidoUser(user.ci)
-    setPedidoDate()
-  }, [])
+  const { data: loteData } = useLoteQuery(selectedMed?.id)
+  const { mutateAsync: createReq, isPending } = useReqQuery()
+  const { pedidoData, menuPedido, addPedidoItem, removePedidoItem, resetPedido } = useUI()
+
+  const getReservedForLote = (loteId) =>
+    pedidoData.items
+      .filter((item) => item.lote_id === loteId)
+      .reduce((sum, item) => sum + (Number(item.cantidad) || 0), 0)
+
+  // Only show lotes that still have available stock (accounting for items already added to the draft).
+  const availableLotes = loteData
+    .map((lote) => ({
+      ...lote,
+      disponible: Math.max(0, lote.cantidad - getReservedForLote(lote.id))
+    }))
+    .filter((lote) => lote.disponible > 0)
+
+  const selectedLote = availableLotes.find((l) => l.id === Number(selectedLoteId)) ?? null
+  const medWithoutStock = Boolean(selectedMed) && availableLotes.length === 0
+
   const agregarAlPedido = () => {
-    console.log(pedidoData)
-
-    if (selectedMed && selectedMed.lote) {
-      const lote = loteData.find(l => l.codigo === selectedMed.lote)
-      setPedidoData({
-        medicamento_id: selectedMed.med.id,
-        lote_id: lote.id,
-        cantidad: selectedMed.cantidad || 1
-      })
-      setMenuPedido({
-        nombre: selectedMed.med.nombre,
-        lote: lote.codigo,
-        cantidad: selectedMed.cantidad || 1
-      })
-      setSelectedMed({
-        med: '',
-        lote: '',
-        cantidad: 0
-      })
+    setLocalError('')
+    const parsedQty = Number(cantidad)
+    if (!selectedMed || !selectedLoteId) {
+      setLocalError('Selecciona un medicamento y un lote con stock disponible.')
+      return
     }
-  };
-  const submitOrder = () => {
-    createReq(pedidoData)
-    setInitialPedidoData()
-    setInitialMenuPedido()
+    if (!Number.isInteger(parsedQty) || parsedQty <= 0) {
+      setLocalError('Ingresa una cantidad entera mayor a cero.')
+      return
+    }
+
+    if (!selectedLote) {
+      setLocalError('El lote seleccionado ya no tiene stock disponible.')
+      return
+    }
+    if (parsedQty > selectedLote.disponible) {
+      setLocalError(
+        `No puedes agregar ${parsedQty} unidades. Stock disponible para el lote ${selectedLote.codigo}: ${selectedLote.disponible}.`
+      )
+      return
+    }
+
+    addPedidoItem(
+      {
+        medicamento_id: selectedMed.id,
+        lote_id: selectedLote.id,
+        cantidad: parsedQty
+      },
+      {
+        nombre: selectedMed.nombre,
+        lote: selectedLote.codigo,
+        cantidad: parsedQty
+      }
+    )
+
+    setSelectedMed(null)
+    setSelectedLoteId('')
+    setCantidad('')
   }
 
-  const takeMedId = (e, newValue) => {
-    const medValue = e.target.value
-    if (newValue) {
-      const med = medData.find(med => med.nombre === newValue)
-      setSelectedMed({ ...selectedMed, med: med })
+  const submitOrder = async () => {
+    setLocalError('')
+    if (pedidoData.items.length === 0) {
+      setLocalError('Agrega al menos un medicamento al pedido.')
+      return
     }
-    else if (!newValue && medValue) {
-      const med = medData.find(med => med.nombre.toLowerCase() === medValue.toLowerCase())
-      console.log(med)
-      setSelectedMed({ ...selectedMed, med: med })
+    try {
+      await createReq(pedidoData)
+      resetPedido()
+      onClose()
+    } catch (err) {
+      setLocalError(err?.message || 'No se pudo guardar el pedido.')
     }
   }
+
   return (
-    <>
-      <Box sx={{ flexGrow: 1 }}>
-        <AppBar position='static'>
-          <Toolbar sx={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center'
-          }}>
-            {user.isRegistered ? (
-              <Button color='inherit' startIcon={<AccountCircleIcon />}>
-                {user.name}
-              </Button>
-            ) : (
-              <h2>Inventario de Farmacia HLO</h2>
-            )}
-            <IconButton color='inherit' onClick={toggleMenu}>
-              <AddIcon />
-            </IconButton>
-          </Toolbar>
-        </AppBar>
-      </Box>
-      <Drawer anchor='left' open={menuOpen} onClose={toggleMenu} PaperProps={{
+    <Drawer
+      anchor={isDesktop ? 'right' : 'left'}
+      open={open}
+      onClose={onClose}
+      PaperProps={{
         sx: {
-          width: '100vw',
+          width: { xs: '100vw', sm: 420 },
           height: '100vh',
-          maxWidth: '100%',
-          maxHeight: '100%',
-        },
-      }}>
+          maxWidth: '100%'
+        }
+      }}
+    >
+      <Box sx={{ height: '100%', width: '100%', flexDirection: 'column', display: 'flex' }}>
         <Box
           sx={{
-            height: '100vh',
-            width: '100vw',
-            flexDirection: 'column',
+            px: 2.5,
+            py: 2,
             display: 'flex',
-            boxSizing: 'border-box'
-          }}>
-          <Box sx={{
-            width: 'full',
-            padding: 2,
-            flexShrink: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 1
-          }}>
-            <Autocomplete freeSolo label='Medicamento' value={selectedMed.med?.nombre || ''} onChange={takeMedId} fullWidth margin='normal' options={medData?.map((med) => med.nombre ? med.nombre : [])} renderInput={(params) => <TextField onChange={takeMedId}  {...params} label="Medicamento" />} />
-            <FormControl>
-              <InputLabel id='lote-label'>Lote</InputLabel>
-              <Select fullWidth disabled={!selectedMed} value={selectedMed.lote} onChange={(e) => setSelectedMed({ ...selectedMed, lote: e.target.value })} label='Lote'>
-                {loteData?.map((lote) => (
-                  <MenuItem key={lote.id} value={lote.codigo}>{lote.codigo}</MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            <TextField label="Cantidad" type="number" value={selectedMed.cantidad} onChange={(e) => { setSelectedMed({ ...selectedMed, cantidad: parseInt(e.target.value) || 0 }) }} />
-            <Button variant='outlined' onClick={agregarAlPedido}>Agregar</Button>
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            borderBottom: '1px solid #e5e7eb'
+          }}
+        >
+          <Typography variant='h6' sx={{ fontWeight: 600 }}>
+            Nuevo pedido
+          </Typography>
+          <IconButton size='small' onClick={onClose} aria-label='Cerrar'>
+            <CloseIcon fontSize='small' />
+          </IconButton>
+        </Box>
+
+        <Box sx={{ p: 2.5, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+          {localError && <Alert severity='error'>{localError}</Alert>}
+          <Alert severity='info' sx={{ py: 0.5 }}>
+            Solo se muestran lotes con stock disponible y no puedes superar la cantidad en almacén.
+          </Alert>
+          <Autocomplete
+            options={medData}
+            getOptionLabel={(option) => option?.nombre ?? ''}
+            isOptionEqualToValue={(option, value) => option.id === value.id}
+            value={selectedMed}
+            onChange={(_, newValue) => {
+              setSelectedMed(newValue)
+              setSelectedLoteId('')
+              setCantidad('')
+              setLocalError('')
+            }}
+            renderInput={(params) => <TextField {...params} size='small' label='Medicamento' />}
+          />
+          <FormControl fullWidth size='small' disabled={!selectedMed || medWithoutStock}>
+            <InputLabel id='lote-label'>Lote</InputLabel>
+            <Select
+              labelId='lote-label'
+              value={selectedLote ? selectedLote.id : ''}
+              onChange={(e) => {
+                setSelectedLoteId(e.target.value)
+                setLocalError('')
+              }}
+              label='Lote'
+            >
+              {availableLotes.map((lote) => (
+                <MenuItem key={lote.id} value={lote.id}>
+                  {`${lote.codigo} (disponible: ${lote.disponible})`}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          {medWithoutStock && (
+            <Alert severity='warning' sx={{ py: 0.5 }}>
+              Este medicamento no tiene lotes con stock disponible para agregar al pedido.
+            </Alert>
+          )}
+          <Box sx={{ display: 'flex', gap: 1.5 }}>
+            <TextField
+              size='small'
+              label='Cantidad'
+              type='number'
+              fullWidth
+              disabled={!selectedLote}
+              slotProps={{
+                htmlInput: {
+                  min: 1,
+                  max: selectedLote?.disponible,
+                  step: 1
+                }
+              }}
+              helperText={selectedLote ? `Máx. disponible: ${selectedLote.disponible}` : ''}
+              value={cantidad}
+              onChange={(e) => {
+                setCantidad(e.target.value)
+                setLocalError('')
+              }}
+            />
+            <Button
+              variant='outlined'
+              onClick={agregarAlPedido}
+              disabled={!selectedLote}
+              sx={{ px: 3, flexShrink: 0, alignSelf: 'flex-start', height: 40 }}
+            >
+              Agregar
+            </Button>
           </Box>
-          <Box sx={{
-            width: 'full',
-            flexGrow: 1,
-            overflowY: 'auto',
-            position: 'relative',
-          }}>
-            {
-              pedidoData.items.length > 0 ? (
-                <>
-                  <Box sx={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    px: 1,
-                    mb: 1,
-                    flexShrink: 0,
-                    position: 'sticky',
-                    top: 0,
-                    backgroundColor: '#fff',
-                    zIndex: 1
-                  }}>
-                    <Typography variant="caption" sx={{ fontWeight: 'bold', textTransform: 'uppercase' }}>
-                      Medicamento / Lote
+        </Box>
+
+        <Divider />
+
+        <Box sx={{ flexGrow: 1, overflowY: 'auto', position: 'relative' }}>
+          {pedidoData.items.length > 0 ? (
+            <>
+              <Box
+                sx={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  px: 2.5,
+                  py: 1,
+                  position: 'sticky',
+                  top: 0,
+                  backgroundColor: '#f9fafb',
+                  borderBottom: '1px solid #e5e7eb',
+                  zIndex: 1
+                }}
+              >
+                <Typography variant='caption' sx={{ fontWeight: 700, textTransform: 'uppercase', color: 'text.secondary' }}>
+                  Medicamento / Lote
+                </Typography>
+                <Typography variant='caption' sx={{ fontWeight: 700, textTransform: 'uppercase', color: 'text.secondary', pr: 5 }}>
+                  Cant.
+                </Typography>
+              </Box>
+              <List disablePadding>
+                {pedidoData.items.map((_, i) => (
+                  <ListItem
+                    key={`${menuPedido[i]?.lote}-${i}`}
+                    secondaryAction={
+                      <IconButton edge='end' aria-label='Quitar' onClick={() => removePedidoItem(i)}>
+                        <DeleteOutlineIcon fontSize='small' />
+                      </IconButton>
+                    }
+                    sx={{ px: 2.5, py: 1, borderBottom: '1px solid #f3f4f6' }}
+                  >
+                    <ListItemText
+                      primary={menuPedido[i]?.nombre}
+                      secondary={menuPedido[i]?.lote}
+                    />
+                    <Typography sx={{ fontWeight: 700, pr: 2 }}>
+                      {menuPedido[i]?.cantidad}
                     </Typography>
-                    <Typography variant="caption" sx={{ fontWeight: 'bold', textTransform: 'uppercase', pr: 1 }}>
-                      Cant.
-                    </Typography>
-                  </Box>
-                  <List>
-                    {pedidoData.items.map((item, i) => (
-                      <ListItem key={i} sx={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        width: '100%',
-                        px: 1,
-                        py: 0.5,
-                        borderBottom: '1px solid #e0e0e0'
-                      }}>
-                        <Box sx={{
-                          display: 'flex',
-                          flexDirection: 'column',
-                          pl: 2
-                        }}>
-                          <ListItemText>{`${menuPedido[i]?.nombre}`}</ListItemText>
-                          <ListItemText sx={{ color: '#666', fontSize: '0.875rem' }}>{`${menuPedido[i]?.lote}`}</ListItemText>
-                        </Box>
-                        <ListItemText sx={{ fontWeight: 'bold', textAlign: 'right', pr: 2 }}>{`${menuPedido[i]?.cantidad}`}</ListItemText>
-                      </ListItem>
-                    ))}
-                  </List>
-                </>
-              ) : <Box sx={{
+                  </ListItem>
+                ))}
+              </List>
+            </>
+          ) : (
+            <Box
+              sx={{
                 width: '100%',
                 height: '100%',
                 display: 'flex',
                 justifyContent: 'center',
                 alignItems: 'center',
-                padding: 2
-              }}>
-                <Typography variant='body1' sx={{ textAlign: 'center' }}>No hay medicamentos en el pedido</Typography>
-              </Box>
-            }
-          </Box>
-          <Box sx={{
+                p: 3
+              }}
+            >
+              <Typography variant='body2' color='text.secondary' sx={{ textAlign: 'center' }}>
+                No hay medicamentos en el pedido
+              </Typography>
+            </Box>
+          )}
+        </Box>
+
+        <Box
+          sx={{
             flexShrink: 0,
             display: 'flex',
             flexDirection: 'column',
             gap: 1,
-            mt: 'auto',
-            padding: 2
-          }}>
-            <Button fullWidth variant='outlined' onClick={submitOrder}>Guardar pedido</Button>
-            <Button fullWidth variant='outlined' color='error' onClick={toggleMenu}>Cerrar</Button>
-          </Box>
+            p: 2.5,
+            borderTop: '1px solid #e5e7eb',
+            bgcolor: 'background.paper'
+          }}
+        >
+          <Button fullWidth variant='contained' onClick={submitOrder} disabled={isPending}>
+            {isPending ? 'Guardando...' : `Guardar pedido (${pedidoData.items.length})`}
+          </Button>
+          <Button fullWidth variant='outlined' color='error' onClick={onClose} disabled={isPending}>
+            Cerrar
+          </Button>
         </Box>
-      </Drawer >
+      </Box>
+    </Drawer>
+  )
+}
+
+function Nav() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const { user, isAuthenticated, clearUser, isManager } = useUser()
+  const { logout } = useAuthMutations()
+  const {
+    menuOpen,
+    toggleMenu,
+    closeMenu,
+    requestsOpen,
+    openRequests,
+    closeRequests
+  } = useUI()
+
+  const canCreateOrders = isAuthenticated
+  const canManageRequests = isAuthenticated && isManager()
+  const { data: pendingRequests } = useRequestsQuery(canManageRequests)
+  const pendingCount = pendingRequests.length
+  const desktopTitle = ROUTE_TITLES[location.pathname] || 'Farmacia HLO'
+
+  const handleLogout = async () => {
+    try {
+      await logout.mutateAsync()
+    } finally {
+      closeMenu()
+      closeRequests()
+      clearUser()
+      navigate('/iniciasesion', { replace: true })
+    }
+  }
+
+  return (
+    <>
+      <AppBar
+        position='static'
+        sx={{
+          bgcolor: { xs: 'primary.main', md: isAuthenticated ? 'background.paper' : 'primary.main' },
+          color: { xs: '#fff', md: isAuthenticated ? 'text.primary' : '#fff' }
+        }}
+      >
+        <Toolbar
+          sx={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            minHeight: { xs: 56, md: 64 },
+            px: { xs: 2, md: 3 }
+          }}
+        >
+          {isAuthenticated && user ? (
+            <>
+              {/* Mobile header: user name */}
+              <Button
+                color='inherit'
+                startIcon={<AccountCircleIcon />}
+                sx={{ display: { xs: 'inline-flex', md: 'none' } }}
+              >
+                {user.nombre}
+              </Button>
+              {/* Desktop header: active section title */}
+              <Typography
+                variant='h6'
+                sx={{ display: { xs: 'none', md: 'block' }, fontWeight: 700 }}
+              >
+                {desktopTitle}
+              </Typography>
+            </>
+          ) : (
+            <Typography variant='h6' sx={{ fontWeight: 700 }}>
+              Inventario de Farmacia HLO
+            </Typography>
+          )}
+
+          {/* Mobile action icons (desktop sidebar hosts nav/profile/logout/CTA) */}
+          <Box sx={{ display: { xs: 'flex', md: 'none' }, alignItems: 'center', gap: 0.5 }}>
+            {canManageRequests && (
+              <IconButton color='inherit' aria-label='Solicitudes de registro' onClick={openRequests}>
+                <Badge badgeContent={pendingCount} color='warning' max={99}>
+                  <NotificationsOutlinedIcon />
+                </Badge>
+              </IconButton>
+            )}
+            {canCreateOrders && (
+              <IconButton color='inherit' aria-label='Nuevo pedido' onClick={toggleMenu}>
+                <AddIcon />
+              </IconButton>
+            )}
+            {isAuthenticated && (
+              <IconButton
+                color='inherit'
+                aria-label='Cerrar sesión'
+                onClick={handleLogout}
+                disabled={logout.isPending}
+              >
+                <LogoutIcon />
+              </IconButton>
+            )}
+          </Box>
+
+          {/* Desktop actions inside header */}
+          {canCreateOrders && (
+            <Box sx={{ display: { xs: 'none', md: 'flex' }, alignItems: 'center', gap: 1 }}>
+              {canManageRequests && (
+                <Tooltip title='Solicitudes de registro'>
+                  <Button
+                    variant='outlined'
+                    size='small'
+                    color={pendingCount > 0 ? 'warning' : 'inherit'}
+                    startIcon={
+                      <Badge badgeContent={pendingCount} color='warning' max={99}>
+                        <NotificationsOutlinedIcon fontSize='small' />
+                      </Badge>
+                    }
+                    onClick={openRequests}
+                    sx={pendingCount === 0 ? { borderColor: '#d1d5db', color: 'text.secondary' } : undefined}
+                  >
+                    Solicitudes
+                  </Button>
+                </Tooltip>
+              )}
+              <Button
+                variant='outlined'
+                size='small'
+                startIcon={<AddIcon />}
+                onClick={toggleMenu}
+              >
+                Nuevo pedido
+              </Button>
+            </Box>
+          )}
+        </Toolbar>
+      </AppBar>
+
+      {canCreateOrders && <OrderDrawer open={menuOpen} onClose={closeMenu} />}
+      {canManageRequests && <SolicitudesDialog open={requestsOpen} onClose={closeRequests} />}
     </>
   )
 }

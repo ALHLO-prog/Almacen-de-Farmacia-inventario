@@ -1,0 +1,136 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"farmacia-inventario/backend/internal/db"
+	"farmacia-inventario/backend/internal/domain"
+	"farmacia-inventario/backend/internal/events"
+	"farmacia-inventario/backend/internal/repository"
+)
+
+type UsuarioService struct {
+	db       *db.DB
+	userRepo *repository.UsuarioRepository
+	authRepo *repository.AuthRepository
+	hub      *events.Hub
+}
+
+func NewUsuarioService(
+	database *db.DB,
+	userRepo *repository.UsuarioRepository,
+	authRepo *repository.AuthRepository,
+	hub *events.Hub,
+) *UsuarioService {
+	return &UsuarioService{
+		db:       database,
+		userRepo: userRepo,
+		authRepo: authRepo,
+		hub:      hub,
+	}
+}
+
+type UpdateUsuarioInput struct {
+	Cargo  *string `json:"cargo"`
+	Activo *bool   `json:"activo"`
+}
+
+func (s *UsuarioService) List(ctx context.Context, actor domain.Usuario) ([]domain.Usuario, error) {
+	if !domain.IsManagerRole(actor.Cargo) {
+		return nil, domain.NewAppError(domain.ErrForbidden, "FORBIDDEN", "No tienes permisos para listar usuarios.")
+	}
+	return s.userRepo.List(ctx, s.db.Read)
+}
+
+func (s *UsuarioService) GetByCI(ctx context.Context, actor domain.Usuario, ci int64) (domain.Usuario, error) {
+	if ci <= 0 {
+		return domain.Usuario{}, domain.NewAppError(domain.ErrInvalidInput, "INVALID_CI", "Cédula no válida.")
+	}
+	if !domain.IsManagerRole(actor.Cargo) && actor.CI != ci {
+		return domain.Usuario{}, domain.NewAppError(domain.ErrForbidden, "FORBIDDEN", "No tienes permisos para consultar este usuario.")
+	}
+	u, err := s.userRepo.GetByCI(ctx, s.db.Read, ci)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.Usuario{}, domain.NewAppError(domain.ErrNotFound, "USER_NOT_FOUND", "Usuario no encontrado.")
+		}
+		return domain.Usuario{}, err
+	}
+	return u, nil
+}
+
+func (s *UsuarioService) Update(ctx context.Context, actor domain.Usuario, ci int64, input UpdateUsuarioInput) (domain.Usuario, error) {
+	if actor.Cargo != domain.RoleJefeAlmacen {
+		return domain.Usuario{}, domain.NewAppError(domain.ErrForbidden, "FORBIDDEN", "Solo el jefe de almacén puede modificar usuarios.")
+	}
+	if ci <= 0 || (input.Cargo == nil && input.Activo == nil) {
+		return domain.Usuario{}, domain.NewAppError(domain.ErrInvalidInput, "INVALID_INPUT", "Debes indicar al menos cargo o estado activo.")
+	}
+
+	var updated domain.Usuario
+	err := s.db.WithTxImmediate(ctx, func(q db.Querier) error {
+		current, err := s.userRepo.GetByCI(ctx, q, ci)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.NewAppError(domain.ErrNotFound, "USER_NOT_FOUND", "Usuario no encontrado.")
+			}
+			return err
+		}
+
+		newCargo := current.Cargo
+		if input.Cargo != nil {
+			c := strings.TrimSpace(*input.Cargo)
+			if !domain.IsValidRole(c) {
+				return domain.NewAppError(domain.ErrInvalidInput, "INVALID_ROLE", "Cargo de usuario no válido.")
+			}
+			newCargo = c
+		}
+
+		newActivo := current.Activo
+		if input.Activo != nil {
+			newActivo = *input.Activo
+		}
+
+		// Prevent locking out the last active jefe_almacen.
+		if current.Cargo == domain.RoleJefeAlmacen && current.Activo && (newCargo != domain.RoleJefeAlmacen || !newActivo) {
+			activeBosses, err := s.userRepo.CountActiveByRole(ctx, q, domain.RoleJefeAlmacen)
+			if err != nil {
+				return err
+			}
+			if activeBosses <= 1 {
+				return domain.NewAppError(domain.ErrConflict, "LAST_ADMIN", "No puedes desactivar o degradar al último jefe de almacén activo.")
+			}
+		}
+
+		ok, err := s.userRepo.UpdateRoleAndActive(ctx, q, ci, newCargo, newActivo)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return domain.NewAppError(domain.ErrNotFound, "USER_NOT_FOUND", "Usuario no encontrado.")
+		}
+
+		if !newActivo {
+			if err := s.authRepo.DeleteSessionsByUserCI(ctx, q, ci); err != nil {
+				return err
+			}
+		}
+
+		u, err := s.userRepo.GetByCI(ctx, q, ci)
+		if err != nil {
+			return err
+		}
+		updated = u
+		return nil
+	})
+	if err != nil {
+		return domain.Usuario{}, err
+	}
+
+	if s.hub != nil {
+		s.hub.Publish(events.EventUsuariosUpdated, ci, true)
+	}
+	return updated, nil
+}

@@ -1,42 +1,53 @@
 import { create } from 'zustand'
 
+function formatDate(value) {
+  if (!value) return ''
+  const date = typeof value === 'string' ? new Date(value) : value
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    return ''
+  }
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 export const useUI = create((set) => ({
   menuOpen: false,
   toggleMenu: () => set((state) => ({ menuOpen: !state.menuOpen })),
+  closeMenu: () => set({ menuOpen: false }),
+  requestsOpen: false,
+  openRequests: () => set({ requestsOpen: true }),
+  closeRequests: () => set({ requestsOpen: false }),
+  toggleRequests: () => set((state) => ({ requestsOpen: !state.requestsOpen })),
   pedidoData: {
-    usuario_id: '',
     items: [],
-    fecha: ''
+    fecha: formatDate(new Date())
   },
-  setPedidoUser: (ci) => set((state) => ({ pedidoData: { ...state.pedidoData, usuario_id: ci } })),
-  setPedidoDate: () => set((state) => ({ pedidoData: { ...state.pedidoData, fecha: state.formatDate(new Date) } })),
-  setInitialPedidoData: () => set((state) => {
-    return {
+  resetPedido: () =>
+    set({
+      pedidoData: {
+        items: [],
+        fecha: formatDate(new Date())
+      },
+      menuPedido: []
+    }),
+  addPedidoItem: (itemPayload, displayItem) =>
+    set((state) => ({
       pedidoData: {
         ...state.pedidoData,
-        items: [],
-        fecha: state.formatDate(new Date())
-      }
-    }
-  }),
-  setPedidoData: (data) => set((state) => {
-    return { pedidoData: { ...state.pedidoData, items: [...state.pedidoData.items, data] } }
-  }),
+        items: [...state.pedidoData.items, itemPayload]
+      },
+      menuPedido: [...state.menuPedido, displayItem]
+    })),
+  removePedidoItem: (index) =>
+    set((state) => ({
+      pedidoData: {
+        ...state.pedidoData,
+        items: state.pedidoData.items.filter((_, i) => i !== index)
+      },
+      menuPedido: state.menuPedido.filter((_, i) => i !== index)
+    })),
   menuPedido: [],
-  setInitialMenuPedido: () => set((state) => { return { menuPedido: [] } }),
-  setMenuPedido: (data) => set((state) => ({ menuPedido: [...state.menuPedido, data] })),
-
-  formatDate: (datestring) => {
-    let date
-    if (typeof datestring == 'string') { date = new Date(datestring) }
-    else if (typeof datestring == 'object') { date = datestring }
-
-    if (isNaN(date.getTime())) {
-      return ''
-    }
-    const year = date.getFullYear()
-    const month = String(date.getMonth() + 1).padStart(2, '0')
-    const day = String(date.getDate()).padStart(2, '0')
-    return `${year}-${month}-${day}`
-  }
+  formatDate
 }))

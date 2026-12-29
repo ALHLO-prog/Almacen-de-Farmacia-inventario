@@ -1,0 +1,19 @@
+{
+  "name": "Farmacia HLO — Inventario",
+  "short_name": "Farmacia HLO",
+  "description": "Control de inventario, lotes, pedidos y movimientos del almacén de farmacia.",
+  "lang": "es",
+  "start_url": "/inventario",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f9fafb",
+  "theme_color": "#1976d2",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
