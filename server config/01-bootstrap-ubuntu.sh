@@ -109,10 +109,12 @@ if [[ "${ENABLE_MDNS}" == "true" ]]; then
 fi
 
 echo "==> [6/7] Configurando firewall UFW..."
+APP_HTTPS_PORT="${APP_HTTPS_PORT:-443}"
 ufw default deny incoming
 ufw default allow outgoing
 ufw allow "${SSH_PORT}/tcp" comment "SSH"
 ufw allow "${APP_PORT}/tcp" comment "Farmacia HLO HTTP"
+ufw allow "${APP_HTTPS_PORT}/tcp" comment "Farmacia HLO HTTPS"
 if [[ "${ENABLE_MDNS}" == "true" ]]; then
   ufw allow 5353/udp comment "mDNS Avahi LAN"
 fi
