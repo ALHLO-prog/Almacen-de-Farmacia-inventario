@@ -1,14 +1,25 @@
 {
 	admin off
-	auto_https off
+	local_certs
+	auto_https disable_redirects
+	on_demand_tls {
+		ask http://127.0.0.1:{$PORT:3000}/api/health
+	}
 }
 
-# Listens on all hosts (LAN IP, localhost, farmacia.local, or custom DNS domain)
-# without forcing HTTPS so mobile devices and PCs on the local network connect cleanly.
-:{$PROXY_PORT:8080} {
+(farmacia_proxy) {
 	header {
 		X-App-Domain "{$APP_DOMAIN:farmacia.local}"
 		-Server
+	}
+
+	# One-tap download of Caddy's persistent local Root CA certificate for iPhone/Android HTTPS trust.
+	handle /certificado-ca.crt {
+		root * /data/caddy/data/caddy/pki/authorities/local
+		rewrite * /root.crt
+		header Content-Type application/x-x509-ca-cert
+		header Content-Disposition "attachment; filename=\"FarmaciaHLO-CA.crt\""
+		file_server
 	}
 
 	# Server-Sent Events must never be buffered or compressed.
@@ -24,4 +35,17 @@
 		encode gzip zstd
 		reverse_proxy 127.0.0.1:{$PORT:3000}
 	}
+}
+
+# HTTP listener (keeps PCs, health checks, and CA cert download working seamlessly).
+http://:{$PROXY_PORT:8080} {
+	import farmacia_proxy
+}
+
+# HTTPS listener with persistent internal CA (enables camera barcode scanner on iPhone & Android).
+https://:{$HTTPS_PROXY_PORT:8443} {
+	tls {
+		on_demand
+	}
+	import farmacia_proxy
 }

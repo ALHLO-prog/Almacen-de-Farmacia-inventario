@@ -14,6 +14,7 @@ export const useLoteQuery = (medId) => {
     mutationFn: (newLoteData) => lotesApi.create(newLoteData),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['lotes', medId] })
+      queryClient.invalidateQueries({ queryKey: ['vencimientos'] })
       queryClient.invalidateQueries({ queryKey: ['registros'] })
     }
   })
@@ -29,5 +30,21 @@ export const useLoteQuery = (medId) => {
     newLoteError: mutation.error,
     isPending: mutation.isPending,
     resetNewLote: mutation.reset
+  }
+}
+
+export const useVencimientosQuery = (days = 30, enabled = true) => {
+  const query = useQuery({
+    queryKey: ['vencimientos', days],
+    queryFn: () => lotesApi.listVencimientos(days),
+    enabled
+  })
+
+  return {
+    vencidos: query.data?.vencidos ?? [],
+    porVencer: query.data?.por_vencer ?? [],
+    isLoading: query.isLoading,
+    isError: query.isError,
+    error: query.error
   }
 }

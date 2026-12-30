@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"farmacia-inventario/backend/internal/db"
@@ -122,6 +123,28 @@ func (s *UsuarioService) Update(ctx context.Context, actor domain.Usuario, ci in
 		if err != nil {
 			return err
 		}
+
+		changes := make([]string, 0, 2)
+		if current.Cargo != newCargo {
+			changes = append(changes, fmt.Sprintf("Cargo: %s → %s", current.Cargo, newCargo))
+		}
+		if current.Activo != newActivo {
+			if newActivo {
+				changes = append(changes, "Estado: Inactivo → Activo")
+			} else {
+				changes = append(changes, "Estado: Activo → Inactivo")
+			}
+		}
+		if len(changes) > 0 {
+			if err := repository.RecordAudit(
+				ctx, q, actor,
+				"usuario_actualizado", "usuario", fmt.Sprintf("%d", u.CI),
+				fmt.Sprintf("%s (CI %d): %s", u.Nombre, u.CI, strings.Join(changes, "; ")),
+			); err != nil {
+				return err
+			}
+		}
+
 		updated = u
 		return nil
 	})
@@ -131,6 +154,7 @@ func (s *UsuarioService) Update(ctx context.Context, actor domain.Usuario, ci in
 
 	if s.hub != nil {
 		s.hub.Publish(events.EventUsuariosUpdated, ci, true)
+		s.hub.Publish(events.EventAuditUpdated, ci, true)
 	}
 	return updated, nil
 }
@@ -162,6 +186,13 @@ func (s *UsuarioService) ResetPassword(ctx context.Context, actor domain.Usuario
 		if err := s.authRepo.DeleteSessionsByUserCI(ctx, q, ci); err != nil {
 			return err
 		}
+		if err := repository.RecordAudit(
+			ctx, q, actor,
+			"password_reseteado", "usuario", fmt.Sprintf("%d", u.CI),
+			fmt.Sprintf("Reseteó la contraseña de %s (CI %d)", u.Nombre, u.CI),
+		); err != nil {
+			return err
+		}
 		target = u
 		return nil
 	})
@@ -171,6 +202,7 @@ func (s *UsuarioService) ResetPassword(ctx context.Context, actor domain.Usuario
 
 	if s.hub != nil {
 		s.hub.Publish(events.EventUsuariosUpdated, ci, true)
+		s.hub.Publish(events.EventAuditUpdated, ci, true)
 	}
 	return target, nil
 }

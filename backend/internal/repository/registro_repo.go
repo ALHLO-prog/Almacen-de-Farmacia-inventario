@@ -100,6 +100,23 @@ func (r *RegistroRepository) ListByDateRange(ctx context.Context, q db.Querier, 
 	return scanRegistros(rows)
 }
 
+// ListByLote returns all movements for a specific lote ordered newest first.
+func (r *RegistroRepository) ListByLote(ctx context.Context, q db.Querier, loteID int64, limit int) ([]domain.Registro, error) {
+	query := registroSelectBase + " WHERE r.lote_id = ? ORDER BY r.fecha DESC, r.id DESC"
+	args := []any{loteID}
+	if limit > 0 {
+		query += " LIMIT ?"
+		args = append(args, limit)
+	}
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list registros by lote: %w", err)
+	}
+	defer rows.Close()
+
+	return scanRegistros(rows)
+}
+
 func scanRegistros(rows *sql.Rows) ([]domain.Registro, error) {
 	result := make([]domain.Registro, 0)
 	for rows.Next() {

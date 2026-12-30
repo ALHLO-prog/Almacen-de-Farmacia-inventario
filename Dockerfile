@@ -36,15 +36,16 @@ USER appuser
 ENV BIND_ADDR=127.0.0.1 \
     PORT=3000 \
     PROXY_PORT=8080 \
+    HTTPS_PROXY_PORT=8443 \
     APP_DOMAIN=farmacia.local \
     DB_PATH=/data/farmacia.db \
     STATIC_DIR=/app/dist \
     COOKIE_SECURE=false \
-    XDG_DATA_HOME=/tmp/caddy/data \
-    XDG_CONFIG_HOME=/tmp/caddy/config
+    XDG_DATA_HOME=/data/caddy/data \
+    XDG_CONFIG_HOME=/data/caddy/config
 
 VOLUME ["/data"]
-EXPOSE 8080
+EXPOSE 8080 8443
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget -qO- http://127.0.0.1:8080/api/health || exit 1

@@ -5,8 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
+use crate::config::SshConfig;
 use crate::network;
+use crate::ssh_client::{shell_quote, validate_sqlite_bytes, SshManager, SudoExecError};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -20,6 +23,9 @@ pub enum ServerStatus {
     Starting,
     Offline,
     DockerUnavailable,
+    SshDisconnected,
+    SshAuthRequired,
+    Connecting,
     Checking,
 }
 
@@ -30,13 +36,15 @@ impl ServerStatus {
             Self::Starting => "Iniciando...",
             Self::Offline => "Apagado",
             Self::DockerUnavailable => "Docker cerrado",
+            Self::SshDisconnected => "SSH desconectado",
+            Self::SshAuthRequired => "Falta clave SSH",
+            Self::Connecting => "Conectando SSH...",
             Self::Checking => "Comprobando...",
         }
     }
 }
 
-/// Abstraction layer so a future Ubuntu Server SSH implementation can plug in
-/// without modifying the UI components.
+/// Abstraction layer for local Docker Desktop and remote Ubuntu Server (SSH).
 pub trait ServerBackend: Send + Sync {
     fn status(&self, project_dir: &str, port: u16) -> ServerStatus;
     fn start(&self, project_dir: &str) -> Result<(), String>;
@@ -188,7 +196,7 @@ impl ServerBackend for LocalDockerBackend {
         while !stop_flag.load(Ordering::Relaxed) {
             match child.try_wait() {
                 Ok(Some(_)) => break,
-                Ok(None) => thread::sleep(std::time::Duration::from_millis(150)),
+                Ok(None) => thread::sleep(Duration::from_millis(150)),
                 Err(_) => break,
             }
         }
@@ -199,6 +207,218 @@ impl ServerBackend for LocalDockerBackend {
     }
 }
 
-/// Placeholder for the upcoming remote Ubuntu Server (SSH + Docker) backend.
-#[allow(dead_code)]
-pub struct RemoteUbuntuPlaceholder;
+/// Remote Ubuntu Server backend powered by a single persistent multiplexed SSH session.
+pub struct RemoteUbuntuBackend {
+    ssh: Arc<SshManager>,
+    host: String,
+}
+
+impl RemoteUbuntuBackend {
+    pub fn new(ssh: Arc<SshManager>, host: String) -> Self {
+        Self { ssh, host }
+    }
+
+    fn compose_prefix(remote_dir: &str) -> String {
+        let dir = shell_quote(remote_dir);
+        format!(
+            "D=docker; docker info >/dev/null 2>&1 || D='sudo -n docker'; $D compose -f {dir}/docker-compose.yml --env-file {dir}/.env"
+        )
+    }
+
+    fn run_remote_compose(&self, remote_dir: &str, subcmd: &str) -> Result<(), String> {
+        let cmd = format!("{} {subcmd}", Self::compose_prefix(remote_dir));
+        let out = self.ssh.exec_command(&cmd, Duration::from_secs(60))?;
+        if out.exit_code == 0 {
+            Ok(())
+        } else {
+            let detail = if !out.stderr.trim().is_empty() {
+                out.stderr.trim().to_string()
+            } else {
+                out.stdout.trim().to_string()
+            };
+            Err(format!("Error remoto de Docker: {detail}"))
+        }
+    }
+
+    /// Runs 04-update-app.sh (or fallback git pull + docker compose up -d --build) streaming output.
+    pub fn update_app_streaming(
+        ssh: &SshManager,
+        cfg: &SshConfig,
+        app_port: u16,
+        stop_flag: Arc<AtomicBool>,
+        tx: Sender<String>,
+    ) -> Result<(), String> {
+        let app_dir = shell_quote(&cfg.remote_app_dir);
+        let cmd = format!(
+            concat!(
+                "set -e; ",
+                "if [ -x /usr/local/bin/farmacia-backup.sh ]; then ",
+                "echo '==> [1/4] Creando respaldo de seguridad...'; ",
+                "sudo -n /usr/local/bin/farmacia-backup.sh || echo 'AVISO: respaldo requiere sudo sin clave; continuando...'; ",
+                "fi; ",
+                "echo '==> [2/4] Descargando cambios desde GitHub...'; ",
+                "git -C {dir} fetch origin main; ",
+                "git -C {dir} pull --ff-only origin main; ",
+                "echo '==> [3/4] Reconstruyendo y reiniciando contenedor Docker...'; ",
+                "D=docker; docker info >/dev/null 2>&1 || D='sudo -n docker'; ",
+                "$D compose -f {dir}/docker-compose.yml --env-file {dir}/.env up -d --build; ",
+                "$D image prune -f >/dev/null 2>&1 || true; ",
+                "echo '==> [4/4] Verificando /api/health...'; ",
+                "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do ",
+                "if curl -fsS http://127.0.0.1:{port}/api/health >/dev/null 2>&1; then ",
+                "echo 'Actualización completada. Servidor saludable.'; exit 0; ",
+                "fi; sleep 2; done; ",
+                "echo 'ERROR: El servidor no respondió saludable tras actualizar.' >&2; exit 1"
+            ),
+            dir = app_dir,
+            port = app_port
+        );
+
+        let code = ssh.exec_streaming(&cmd, stop_flag, tx)?;
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("La actualización finalizó con error (código {code}). Revisa la terminal."))
+        }
+    }
+
+    /// Triggers an immediate online SQLite backup on Ubuntu Server.
+    pub fn run_backup_now(
+        ssh: &SshManager,
+        cfg: &SshConfig,
+        sudo_pass: Option<&str>,
+    ) -> Result<String, SudoExecError> {
+        let app_dir = shell_quote(&cfg.remote_app_dir);
+        let backup_dir = shell_quote(&cfg.remote_backup_dir);
+        let script = format!(
+            "sh -c \"if [ -x /usr/local/bin/farmacia-backup.sh ]; then /usr/local/bin/farmacia-backup.sh; else mkdir -p {bdir} && f={bdir}/farmacia_\\$(date +%Y%m%d_%H%M%S).db && sqlite3 {adir}/data/farmacia.db '.timeout 5000' \\\"VACUUM INTO '\\$f';\\\" && echo \\\"Respaldo creado: \\$f\\\"; fi\"",
+            adir = app_dir,
+            bdir = backup_dir
+        );
+        let out = ssh.exec_sudo(&script, sudo_pass, Duration::from_secs(60))?;
+        let summary = out
+            .stdout
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| l.trim().to_string())
+            .unwrap_or_else(|| "Respaldo SQLite creado en el servidor.".to_string());
+        Ok(summary)
+    }
+
+    /// Finds the newest SQLite backup in `remote_backup_dir` (creating one if empty),
+    /// downloads its bytes over SSH, and validates the SQLite header.
+    pub fn download_latest_backup(
+        ssh: &SshManager,
+        cfg: &SshConfig,
+        sudo_pass: Option<&str>,
+    ) -> Result<(String, Vec<u8>), SudoExecError> {
+        let bdir = shell_quote(&cfg.remote_backup_dir);
+        let find_cmd = format!(
+            "sh -c \"ls -1t {bdir}/farmacia_*.db 2>/dev/null | head -n 1\""
+        );
+
+        let mut latest_path = ssh
+            .exec_sudo(&find_cmd, sudo_pass, Duration::from_secs(15))?
+            .stdout
+            .trim()
+            .to_string();
+
+        if latest_path.is_empty() {
+            // Create a fresh online backup first
+            let _ = Self::run_backup_now(ssh, cfg, sudo_pass)?;
+            latest_path = ssh
+                .exec_sudo(&find_cmd, sudo_pass, Duration::from_secs(15))?
+                .stdout
+                .trim()
+                .to_string();
+        }
+
+        if latest_path.is_empty() {
+            return Err(SudoExecError::Failed(format!(
+                "No se encontraron archivos farmacia_*.db en {}.",
+                cfg.remote_backup_dir
+            )));
+        }
+
+        let bytes = ssh.download_file_bytes(&latest_path, true, sudo_pass)?;
+        validate_sqlite_bytes(&bytes).map_err(SudoExecError::Failed)?;
+
+        let filename = latest_path
+            .rsplit('/')
+            .next()
+            .unwrap_or("farmacia_respaldo.db")
+            .to_string();
+
+        Ok((filename, bytes))
+    }
+
+    /// Safely schedules an Ubuntu Server reboot (1s delay so SSH returns cleanly).
+    pub fn reboot_server(ssh: &SshManager, sudo_pass: Option<&str>) -> Result<(), SudoExecError> {
+        let _ = ssh.exec_sudo(
+            "sh -c 'nohup sh -c \"sleep 1 && reboot\" >/dev/null 2>&1 &'",
+            sudo_pass,
+            Duration::from_secs(10),
+        )?;
+        Ok(())
+    }
+}
+
+impl ServerBackend for RemoteUbuntuBackend {
+    fn status(&self, _project_dir: &str, port: u16) -> ServerStatus {
+        if !self.ssh.is_connected() {
+            if !self.host.is_empty() && network::check_health_host(&self.host, port) {
+                return ServerStatus::Online;
+            }
+            return ServerStatus::SshDisconnected;
+        }
+
+        if !self.host.is_empty() && network::check_health_host(&self.host, port) {
+            return ServerStatus::Online;
+        }
+
+        // Check via SSH on server loopback in case LAN firewall/port differs
+        let probe = format!(
+            "curl -fsS --max-time 2 http://127.0.0.1:{port}/api/health >/dev/null 2>&1 && echo OK || docker inspect -f '{{{{.State.Status}}}}' inventario_farmacia_hlo 2>/dev/null || echo stopped"
+        );
+        match self.ssh.exec_command(&probe, Duration::from_secs(5)) {
+            Ok(out) => {
+                let s = out.stdout.trim();
+                if s == "OK" {
+                    ServerStatus::Online
+                } else if s == "running" || s == "restarting" {
+                    ServerStatus::Starting
+                } else {
+                    ServerStatus::Offline
+                }
+            }
+            Err(_) => ServerStatus::SshDisconnected,
+        }
+    }
+
+    fn start(&self, project_dir: &str) -> Result<(), String> {
+        self.run_remote_compose(project_dir, "up -d")
+    }
+
+    fn stop(&self, project_dir: &str) -> Result<(), String> {
+        self.run_remote_compose(project_dir, "stop")
+    }
+
+    fn restart(&self, project_dir: &str) -> Result<(), String> {
+        self.run_remote_compose(project_dir, "up -d --force-recreate")
+    }
+
+    fn stream_logs(
+        &self,
+        project_dir: &str,
+        stop_flag: Arc<AtomicBool>,
+        tx: Sender<String>,
+    ) -> Result<(), String> {
+        let cmd = format!(
+            "{} logs -f --tail 100 --no-color",
+            Self::compose_prefix(project_dir)
+        );
+        let _ = self.ssh.exec_streaming(&cmd, stop_flag, tx)?;
+        Ok(())
+    }
+}

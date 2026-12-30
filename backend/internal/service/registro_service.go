@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -136,7 +137,7 @@ func (s *RegistroService) CreateDirectMovement(ctx context.Context, actor domain
 	return result, nil
 }
 
-func (s *RegistroService) UpdateNota(ctx context.Context, id int64, nota string) (domain.Registro, error) {
+func (s *RegistroService) UpdateNota(ctx context.Context, actor domain.Usuario, id int64, nota string) (domain.Registro, error) {
 	if id <= 0 {
 		return domain.Registro{}, domain.NewAppError(domain.ErrInvalidInput, "INVALID_ID", "ID de registro no válido.")
 	}
@@ -147,6 +148,13 @@ func (s *RegistroService) UpdateNota(ctx context.Context, id int64, nota string)
 
 	var updated domain.Registro
 	err := s.db.WithTxImmediate(ctx, func(q db.Querier) error {
+		prev, err := s.regRepo.GetByID(ctx, q, id)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.NewAppError(domain.ErrNotFound, "REGISTRO_NOT_FOUND", "Registro no encontrado.")
+			}
+			return err
+		}
 		ok, err := s.regRepo.UpdateNota(ctx, q, id, nota)
 		if err != nil {
 			return err
@@ -158,6 +166,15 @@ func (s *RegistroService) UpdateNota(ctx context.Context, id int64, nota string)
 		if err != nil {
 			return err
 		}
+		if prev.Nota != nota {
+			if err := repository.RecordAudit(
+				ctx, q, actor,
+				"nota_editada", "registro", fmt.Sprintf("%d", id),
+				fmt.Sprintf("Registro #%d (%s / lote %s): \"%s\" → \"%s\"", id, reg.MedicamentoNombre, reg.CodigoLote, prev.Nota, nota),
+			); err != nil {
+				return err
+			}
+		}
 		updated = reg
 		return nil
 	})
@@ -167,6 +184,7 @@ func (s *RegistroService) UpdateNota(ctx context.Context, id int64, nota string)
 
 	if s.hub != nil {
 		s.hub.Publish(events.EventRegistrosUpdated, id, false)
+		s.hub.Publish(events.EventAuditUpdated, id, true)
 	}
 	return updated, nil
 }

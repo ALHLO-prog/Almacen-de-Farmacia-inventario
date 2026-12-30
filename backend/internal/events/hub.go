@@ -15,6 +15,7 @@ const (
 	EventUsuariosUpdated    = "usuarios.updated"
 	EventSolicitudesUpdated = "solicitudes.updated"
 	EventSolicitudCreated   = "solicitud.created"
+	EventAuditUpdated       = "audit.updated"
 )
 
 // Event represents a lightweight real-time invalidation/notification message pushed over SSE.

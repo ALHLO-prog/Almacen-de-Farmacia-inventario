@@ -83,6 +83,7 @@ func main() {
 	loteRepo := repository.NewLoteRepository()
 	pedRepo := repository.NewPedidoRepository()
 	regRepo := repository.NewRegistroRepository()
+	auditRepo := repository.NewAuditRepository()
 
 	authSvc := service.NewAuthService(database, authRepo, userRepo, hub, cfg.SessionTTL, cfg.SessionRefreshAfter)
 	userSvc := service.NewUsuarioService(database, userRepo, authRepo, hub)
@@ -91,6 +92,7 @@ func main() {
 	pedSvc := service.NewPedidoService(database, pedRepo, loteRepo, regRepo, hub)
 	regSvc := service.NewRegistroService(database, regRepo, loteRepo, hub)
 	exportSvc := service.NewExportService(database, loteRepo, regRepo)
+	auditSvc := service.NewAuditService(database, auditRepo)
 	limiter := service.NewRateLimiter(20, time.Minute)
 
 	// Periodic session cleanup to keep SQLite tiny.
@@ -123,6 +125,7 @@ func main() {
 		PedSvc:    pedSvc,
 		RegSvc:    regSvc,
 		ExportSvc: exportSvc,
+		AuditSvc:  auditSvc,
 		Limiter:   limiter,
 	})
 

@@ -60,7 +60,15 @@ pub fn build_access_url(host: &str, port: u16) -> String {
 }
 
 pub fn check_health(port: u16) -> bool {
-    let url = format!("http://127.0.0.1:{port}/api/health");
+    check_health_host("127.0.0.1", port)
+}
+
+pub fn check_health_host(host: &str, port: u16) -> bool {
+    let clean_host = host.trim();
+    if clean_host.is_empty() {
+        return false;
+    }
+    let url = format!("http://{clean_host}:{port}/api/health");
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(1))
         .timeout_read(Duration::from_secs(2))

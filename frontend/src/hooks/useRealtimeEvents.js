@@ -3,12 +3,13 @@ import { useQueryClient } from '@tanstack/react-query'
 
 const EVENT_QUERY_KEYS = {
   'meds.updated': [['medicamentos']],
-  'lotes.updated': [['lotes']],
-  'pedidos.updated': [['pedidos']],
-  'registros.updated': [['registros']],
+  'lotes.updated': [['lotes'], ['vencimientos']],
+  'pedidos.updated': [['pedidos'], ['vencimientos']],
+  'registros.updated': [['registros'], ['vencimientos']],
   'usuarios.updated': [['usuarios']],
   'solicitudes.updated': [['solicitudes']],
-  'solicitud.created': [['solicitudes']]
+  'solicitud.created': [['solicitudes']],
+  'audit.updated': [['auditoria']]
 }
 
 /**

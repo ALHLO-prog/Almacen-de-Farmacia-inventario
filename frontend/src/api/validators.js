@@ -177,3 +177,47 @@ export function assertDirectMovementResult(value) {
     lote: assertLote(value.lote)
   }
 }
+
+export function assertLoteVencimiento(value) {
+  assertCondition(
+    isObject(value) &&
+      typeof value.lote_id === 'number' &&
+      typeof value.medicamento_id === 'number' &&
+      typeof value.medicamento_nombre === 'string' &&
+      typeof value.codigo === 'string' &&
+      typeof value.vencimiento === 'string' &&
+      typeof value.cantidad === 'number' &&
+      typeof value.version === 'number' &&
+      typeof value.dias_restantes === 'number',
+    'lote de vencimiento con formato inesperado.'
+  )
+  return value
+}
+
+export function assertVencimientosResponse(value) {
+  assertCondition(isObject(value), 'respuesta de vencimientos inválida.')
+  return {
+    vencidos: assertArrayOf(value.vencidos ?? [], assertLoteVencimiento, 'lotes vencidos'),
+    por_vencer: assertArrayOf(value.por_vencer ?? [], assertLoteVencimiento, 'lotes por vencer')
+  }
+}
+
+export function assertLoteLookupResult(value) {
+  assertCondition(isObject(value), 'respuesta de búsqueda de lote inválida.')
+  return {
+    lote: assertLote(value.lote),
+    medicamento: assertMedicamento(value.medicamento)
+  }
+}
+
+export function assertAuditEntry(value) {
+  assertCondition(
+    isObject(value) &&
+      typeof value.id === 'number' &&
+      typeof value.fecha === 'string' &&
+      typeof value.actor_nombre === 'string' &&
+      typeof value.accion === 'string',
+    'entrada de historial de cambios con formato inesperado.'
+  )
+  return value
+}

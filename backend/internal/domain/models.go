@@ -83,10 +83,17 @@ type Lote struct {
 	MedicamentoID int64   `json:"medicamento_id"`
 	Concentracion *string `json:"concentracion"`
 	Codigo        string  `json:"codigo"`
+	CodigoBarras  *string `json:"codigo_barras,omitempty"`
 	Vencimiento   *string `json:"vencimiento"`
 	Cantidad      int     `json:"cantidad"`
 	Version       int     `json:"version"`
 	UltimoSalida  bool    `json:"ultimo_salida,omitempty"`
+}
+
+// LoteLookupResult pairs a matched lote with its parent medicamento for barcode/code lookup.
+type LoteLookupResult struct {
+	Lote        Lote        `json:"lote"`
+	Medicamento Medicamento `json:"medicamento"`
 }
 
 // Pedido represents a medication order joined with display metadata.
@@ -134,4 +141,36 @@ type InventoryExportRow struct {
 	Concentracion     *string
 	Vencimiento       *string
 	Cantidad          int
+}
+
+// LoteVencimiento represents an in-stock lote that is expired or expiring soon.
+type LoteVencimiento struct {
+	LoteID            int64   `json:"lote_id"`
+	MedicamentoID     int64   `json:"medicamento_id"`
+	MedicamentoNombre string  `json:"medicamento_nombre"`
+	Tipo              string  `json:"tipo"`
+	Concentracion     *string `json:"concentracion"`
+	Codigo            string  `json:"codigo"`
+	Vencimiento       string  `json:"vencimiento"`
+	Cantidad          int     `json:"cantidad"`
+	Version           int     `json:"version"`
+	DiasRestantes     int     `json:"dias_restantes"`
+}
+
+// VencimientosResponse groups expired and expiring-soon lotes separately.
+type VencimientosResponse struct {
+	Vencidos  []LoteVencimiento `json:"vencidos"`
+	PorVencer []LoteVencimiento `json:"por_vencer"`
+}
+
+// AuditEntry represents an immutable administrative or edit audit event.
+type AuditEntry struct {
+	ID          int64  `json:"id"`
+	Fecha       string `json:"fecha"`
+	ActorCI     int64  `json:"actor_ci"`
+	ActorNombre string `json:"actor_nombre"`
+	Accion      string `json:"accion"`
+	Entidad     string `json:"entidad"`
+	EntidadID   string `json:"entidad_id"`
+	Detalle     string `json:"detalle"`
 }

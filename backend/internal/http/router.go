@@ -27,6 +27,7 @@ type Dependencies struct {
 	PedSvc    *service.PedidoService
 	RegSvc    *service.RegistroService
 	ExportSvc *service.ExportService
+	AuditSvc  *service.AuditService
 	Limiter   *service.RateLimiter
 }
 
@@ -42,6 +43,7 @@ func NewRouter(deps Dependencies) http.Handler {
 	pedH := NewPedidoHandler(deps.PedSvc)
 	regH := NewRegistroHandler(deps.RegSvc)
 	exportH := NewExportHandler(deps.ExportSvc)
+	auditH := NewAuditHandler(deps.AuditSvc)
 	sseH := NewSSEHandler(deps.Hub)
 
 	managers := []string{domain.RoleJefeAlmacen, domain.RoleAsistente}
@@ -85,6 +87,10 @@ func NewRouter(deps Dependencies) http.Handler {
 	mux.HandleFunc("POST /api/meds", authed(medH.Create))
 
 	// Lotes
+	mux.HandleFunc("GET /api/lotes/vencimientos", authed(loteH.ListVencimientos))
+	mux.HandleFunc("GET /api/lotes/lookup", authed(loteH.LookupByCode))
+	mux.HandleFunc("GET /api/lotes/{id}/registros", authed(loteH.ListRegistrosByLote))
+	mux.HandleFunc("PATCH /api/lotes/{id}/codigo-barras", authed(loteH.UpdateCodigoBarras))
 	mux.HandleFunc("GET /api/meds/{id}/lotes", authed(loteH.ListByMedicamento))
 	mux.HandleFunc("POST /api/lotes", authed(loteH.Create))
 
@@ -104,6 +110,9 @@ func NewRouter(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /api/registros/export", authedRoles(managers, exportH.ExportRegistros))
 	mux.HandleFunc("POST /api/registros/movimiento-directo", authed(regH.CreateDirectMovement))
 	mux.HandleFunc("PATCH /api/registros/{id}/nota", authed(regH.UpdateNota))
+
+	// Historial de cambios / auditoría (solo jefe_almacen y asistente)
+	mux.HandleFunc("GET /api/auditoria", authedRoles(managers, auditH.List))
 
 	// Server-Sent Events (no short write deadline)
 	mux.HandleFunc("GET /api/events", requireAuth(deps.Cfg, deps.AuthSvc, sseH.Stream))

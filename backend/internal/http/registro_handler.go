@@ -46,6 +46,7 @@ func (h *RegistroHandler) CreateDirectMovement(w http.ResponseWriter, r *http.Re
 }
 
 func (h *RegistroHandler) UpdateNota(w http.ResponseWriter, r *http.Request) {
+	actor, _ := userFromContext(r.Context())
 	id, err := parsePathInt64(r, "id")
 	if err != nil {
 		writeError(w, err)
@@ -56,7 +57,7 @@ func (h *RegistroHandler) UpdateNota(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	updated, err := h.svc.UpdateNota(r.Context(), id, payload.Nota)
+	updated, err := h.svc.UpdateNota(r.Context(), actor, id, payload.Nota)
 	if err != nil {
 		writeError(w, err)
 		return

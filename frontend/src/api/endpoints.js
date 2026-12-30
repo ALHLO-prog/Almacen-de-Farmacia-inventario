@@ -1,13 +1,16 @@
 import { api } from './client.js'
 import {
   assertArrayOf,
+  assertAuditEntry,
   assertDirectMovementResult,
   assertLote,
+  assertLoteLookupResult,
   assertMedicamento,
   assertPedido,
   assertRegistro,
   assertSolicitud,
-  assertUsuario
+  assertUsuario,
+  assertVencimientosResponse
 } from './validators.js'
 
 export const authApi = {
@@ -129,6 +132,31 @@ export const lotesApi = {
   async create(payload) {
     const data = await api.post('/lotes', payload)
     return assertLote(data)
+  },
+
+  /** @param {number} [days] */
+  async listVencimientos(days = 30) {
+    const data = await api.get(`/lotes/vencimientos?days=${days}`)
+    return assertVencimientosResponse(data)
+  },
+
+  /** @param {{ id: number, codigo_barras: string | null }} payload */
+  async updateCodigoBarras({ id, codigo_barras }) {
+    const data = await api.patch(`/lotes/${id}/codigo-barras`, { codigo_barras })
+    return assertLote(data)
+  },
+
+  /** @param {string} code */
+  async lookupByCode(code) {
+    const qs = new URLSearchParams({ code: code.trim() })
+    const data = await api.get(`/lotes/lookup?${qs.toString()}`)
+    return assertLoteLookupResult(data)
+  },
+
+  /** @param {number} loteId */
+  async listRegistros(loteId) {
+    const data = await api.get(`/lotes/${loteId}/registros`)
+    return assertArrayOf(data, assertRegistro, 'movimientos del lote')
   }
 }
 
@@ -215,5 +243,14 @@ export const inventarioApi = {
     return api.download('/backup/db', {
       fallbackFilename: 'farmacia_backup.db'
     })
+  }
+}
+
+export const auditApi = {
+  /** @param {{ limit?: number, offset?: number }} [params] */
+  async list({ limit = 200, offset = 0 } = {}) {
+    const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+    const data = await api.get(`/auditoria?${qs.toString()}`)
+    return assertArrayOf(data, assertAuditEntry, 'historial de cambios')
   }
 }

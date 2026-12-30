@@ -147,6 +147,13 @@ func (s *AuthService) ApproveRequest(ctx context.Context, actor domain.Usuario, 
 		if err != nil {
 			return err
 		}
+		if err := repository.RecordAudit(
+			ctx, q, actor,
+			"usuario_aprobado", "usuario", fmt.Sprintf("%d", u.CI),
+			fmt.Sprintf("Aprobó a %s (CI %d) con cargo %s", u.Nombre, u.CI, u.Cargo),
+		); err != nil {
+			return err
+		}
 		created = u
 		return nil
 	})
@@ -157,6 +164,7 @@ func (s *AuthService) ApproveRequest(ctx context.Context, actor domain.Usuario, 
 	if s.hub != nil {
 		s.hub.Publish(events.EventSolicitudesUpdated, ci, true)
 		s.hub.Publish(events.EventUsuariosUpdated, ci, true)
+		s.hub.Publish(events.EventAuditUpdated, ci, true)
 	}
 	return created, nil
 }
@@ -170,6 +178,13 @@ func (s *AuthService) RejectRequest(ctx context.Context, actor domain.Usuario, c
 	}
 
 	err := s.db.WithTxImmediate(ctx, func(q db.Querier) error {
+		sol, solErr := s.authRepo.GetSolicitudByCI(ctx, q, ci)
+		if solErr != nil {
+			if errors.Is(solErr, domain.ErrNotFound) {
+				return domain.NewAppError(domain.ErrNotFound, "REQUEST_NOT_FOUND", "La solicitud no existe.")
+			}
+			return solErr
+		}
 		deleted, err := s.authRepo.DeleteSolicitudByCI(ctx, q, ci)
 		if err != nil {
 			return err
@@ -177,7 +192,11 @@ func (s *AuthService) RejectRequest(ctx context.Context, actor domain.Usuario, c
 		if !deleted {
 			return domain.NewAppError(domain.ErrNotFound, "REQUEST_NOT_FOUND", "La solicitud no existe.")
 		}
-		return nil
+		return repository.RecordAudit(
+			ctx, q, actor,
+			"solicitud_rechazada", "solicitud", fmt.Sprintf("%d", ci),
+			fmt.Sprintf("Rechazó la solicitud de registro de %s (CI %d)", sol.Nombre, ci),
+		)
 	})
 	if err != nil {
 		return err
@@ -185,6 +204,7 @@ func (s *AuthService) RejectRequest(ctx context.Context, actor domain.Usuario, c
 
 	if s.hub != nil {
 		s.hub.Publish(events.EventSolicitudesUpdated, ci, true)
+		s.hub.Publish(events.EventAuditUpdated, ci, true)
 	}
 	return nil
 }

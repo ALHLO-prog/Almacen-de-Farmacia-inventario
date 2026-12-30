@@ -72,6 +72,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 	loteRepo := repository.NewLoteRepository()
 	pedRepo := repository.NewPedidoRepository()
 	regRepo := repository.NewRegistroRepository()
+	auditRepo := repository.NewAuditRepository()
 
 	authSvc := service.NewAuthService(database, authRepo, userRepo, hub, cfg.SessionTTL, cfg.SessionRefreshAfter)
 	userSvc := service.NewUsuarioService(database, userRepo, authRepo, hub)
@@ -80,6 +81,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 	pedSvc := service.NewPedidoService(database, pedRepo, loteRepo, regRepo, hub)
 	regSvc := service.NewRegistroService(database, regRepo, loteRepo, hub)
 	exportSvc := service.NewExportService(database, loteRepo, regRepo)
+	auditSvc := service.NewAuditService(database, auditRepo)
 	limiter := service.NewRateLimiter(1000, time.Minute)
 
 	router := httpapi.NewRouter(httpapi.Dependencies{
@@ -93,6 +95,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 		PedSvc:    pedSvc,
 		RegSvc:    regSvc,
 		ExportSvc: exportSvc,
+		AuditSvc:  auditSvc,
 		Limiter:   limiter,
 	})
 
@@ -698,5 +701,246 @@ func TestLotesUltimoSalidaPorConcentracion(t *testing.T) {
 	}
 	if flags[l09A.Codigo] || !flags[l09B.Codigo] || !flags[l045A.Codigo] || flags[l045B.Codigo] {
 		t.Fatalf("expected CL09-B and CL45-A marked ultimo_salida, got %+v", flags)
+	}
+}
+
+func TestVencimientosAndBlockExpiredPedido(t *testing.T) {
+	env := setupTestEnv(t)
+	client := env.server.Client()
+
+	resp, body := doJSON(t, client, http.MethodPost, env.server.URL+"/api/auth/login/setup-password", map[string]any{
+		"ci":               10000001,
+		"password":         "ClaveSegura1",
+		"confirm_password": "ClaveSegura1",
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("boss setup failed %d: %s", resp.StatusCode, body)
+	}
+	bossCookie := findCookie(resp, env.cfg.CookieName)
+
+	resp, body = doJSON(t, client, http.MethodPost, env.server.URL+"/api/meds", map[string]any{
+		"nombre": "Ceftriaxona",
+		"tipo":   "Ampolla",
+	}, bossCookie)
+	var med domain.Medicamento
+	_ = json.Unmarshal(body, &med)
+
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	expiredDate := today.AddDate(0, 0, -5).Format("2006-01-02")
+	soonDate := today.AddDate(0, 0, 15).Format("2006-01-02")
+	farDate := today.AddDate(0, 0, 90).Format("2006-01-02")
+
+	createLote := func(codigo, venc string, qty int) domain.Lote {
+		resp, body := doJSON(t, client, http.MethodPost, env.server.URL+"/api/lotes", map[string]any{
+			"medicamento_id": med.ID,
+			"codigo":         codigo,
+			"concentracion":  "1g",
+			"vencimiento":    venc,
+			"cantidad":       qty,
+		}, bossCookie)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create lote %s failed %d: %s", codigo, resp.StatusCode, body)
+		}
+		var l domain.Lote
+		_ = json.Unmarshal(body, &l)
+		return l
+	}
+
+	lExpired := createLote("CEF-VENC", expiredDate, 20)
+	_ = createLote("CEF-ZERO", expiredDate, 0) // zero-stock must not appear in vencimientos
+	lSoon := createLote("CEF-SOON", soonDate, 30)
+	_ = createLote("CEF-FAR", farDate, 40)
+
+	// 1. GET /api/lotes/vencimientos returns separated vencidos and por_vencer
+	resp, body = doJSON(t, client, http.MethodGet, env.server.URL+"/api/lotes/vencimientos?days=30", nil, bossCookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET vencimientos failed %d: %s", resp.StatusCode, body)
+	}
+	var venc domain.VencimientosResponse
+	if err := json.Unmarshal(body, &venc); err != nil {
+		t.Fatalf("unmarshal vencimientos: %v", err)
+	}
+	if len(venc.Vencidos) != 1 || venc.Vencidos[0].Codigo != "CEF-VENC" || venc.Vencidos[0].DiasRestantes != -5 {
+		t.Fatalf("unexpected vencidos: %+v", venc.Vencidos)
+	}
+	if len(venc.PorVencer) != 1 || venc.PorVencer[0].Codigo != "CEF-SOON" || venc.PorVencer[0].DiasRestantes != 15 {
+		t.Fatalf("unexpected por_vencer: %+v", venc.PorVencer)
+	}
+
+	// 2. Ordering an expired lote must be blocked with 400 LOTE_EXPIRED
+	resp, body = doJSON(t, client, http.MethodPost, env.server.URL+"/api/pedidos", map[string]any{
+		"items": []map[string]any{
+			{"medicamento_id": med.ID, "lote_id": lExpired.ID, "cantidad": 5},
+		},
+	}, bossCookie)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "LOTE_EXPIRED") {
+		t.Fatalf("expected 400 LOTE_EXPIRED for expired lote, got %d: %s", resp.StatusCode, body)
+	}
+
+	// 3. Ordering a non-expired soon lote succeeds
+	resp, body = doJSON(t, client, http.MethodPost, env.server.URL+"/api/pedidos", map[string]any{
+		"items": []map[string]any{
+			{"medicamento_id": med.ID, "lote_id": lSoon.ID, "cantidad": 5},
+		},
+	}, bossCookie)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 for non-expired lote, got %d: %s", resp.StatusCode, body)
+	}
+}
+
+func TestLoteBarcodeLookupAndHistory(t *testing.T) {
+	env := setupTestEnv(t)
+	client := env.server.Client()
+
+	resp, body := doJSON(t, client, http.MethodPost, env.server.URL+"/api/auth/login/setup-password", map[string]any{
+		"ci":               10000001,
+		"password":         "ClaveSegura1",
+		"confirm_password": "ClaveSegura1",
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("boss setup failed %d: %s", resp.StatusCode, body)
+	}
+	bossCookie := findCookie(resp, env.cfg.CookieName)
+
+	resp, body = doJSON(t, client, http.MethodPost, env.server.URL+"/api/meds", map[string]any{
+		"nombre": "Aciclovir",
+		"tipo":   "Ampolla",
+	}, bossCookie)
+	var med domain.Medicamento
+	_ = json.Unmarshal(body, &med)
+
+	// Create lote without barcode
+	resp, body = doJSON(t, client, http.MethodPost, env.server.URL+"/api/lotes", map[string]any{
+		"medicamento_id": med.ID,
+		"codigo":         "ACV-01",
+		"concentracion":  "1gr",
+		"cantidad":       100,
+	}, bossCookie)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create lote failed %d: %s", resp.StatusCode, body)
+	}
+	var lote domain.Lote
+	_ = json.Unmarshal(body, &lote)
+
+	// Attach barcode afterwards via PATCH
+	resp, body = doJSON(t, client, http.MethodPatch, fmt.Sprintf("%s/api/lotes/%d/codigo-barras", env.server.URL, lote.ID), map[string]any{
+		"codigo_barras": "7591234567890",
+	}, bossCookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("patch codigo-barras failed %d: %s", resp.StatusCode, body)
+	}
+	var updated domain.Lote
+	_ = json.Unmarshal(body, &updated)
+	if updated.CodigoBarras == nil || *updated.CodigoBarras != "7591234567890" {
+		t.Fatalf("expected barcode 7591234567890, got %+v", updated.CodigoBarras)
+	}
+
+	// Lookup by barcode returns lote + medicamento
+	resp, body = doJSON(t, client, http.MethodGet, env.server.URL+"/api/lotes/lookup?code=7591234567890", nil, bossCookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("lookup failed %d: %s", resp.StatusCode, body)
+	}
+	var lookup domain.LoteLookupResult
+	_ = json.Unmarshal(body, &lookup)
+	if lookup.Lote.ID != lote.ID || lookup.Medicamento.Nombre != "Aciclovir" {
+		t.Fatalf("unexpected lookup result: %+v", lookup)
+	}
+
+	// Create a direct movement (physical adjustment) and verify GET /api/lotes/{id}/registros
+	resp, body = doJSON(t, client, http.MethodPost, env.server.URL+"/api/registros/movimiento-directo", map[string]any{
+		"medicamento_id":   med.ID,
+		"lote_id":          lote.ID,
+		"expected_version": lote.Version,
+		"entrada":          0,
+		"salida":           2,
+		"nota":             "[Ajuste físico] Rotura (stock: 100 -> 98)",
+	}, bossCookie)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("direct movement failed %d: %s", resp.StatusCode, body)
+	}
+
+	resp, body = doJSON(t, client, http.MethodGet, fmt.Sprintf("%s/api/lotes/%d/registros", env.server.URL, lote.ID), nil, bossCookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("list lote registros failed %d: %s", resp.StatusCode, body)
+	}
+	var regs []domain.Registro
+	_ = json.Unmarshal(body, &regs)
+	if len(regs) != 2 {
+		t.Fatalf("expected 2 registros for lote (initial + adjustment), got %d: %+v", len(regs), regs)
+	}
+}
+
+func TestAuditLogRBACAndEntries(t *testing.T) {
+	env := setupTestEnv(t)
+	client := env.server.Client()
+
+	// Boss setup
+	resp, body := doJSON(t, client, http.MethodPost, env.server.URL+"/api/auth/login/setup-password", map[string]any{
+		"ci":               10000001,
+		"password":         "ClaveSegura1",
+		"confirm_password": "ClaveSegura1",
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("boss setup failed %d: %s", resp.StatusCode, body)
+	}
+	bossCookie := findCookie(resp, env.cfg.CookieName)
+
+	// Request & approve a personal user -> generates usuario_aprobado audit entry
+	_, _ = doJSON(t, client, http.MethodPost, env.server.URL+"/api/auth/request", map[string]any{
+		"nombre": "Personal Audit",
+		"ci":     50000001,
+	}, nil)
+	resp, body = doJSON(t, client, http.MethodPost, env.server.URL+"/api/auth/requests/50000001/approve", map[string]any{
+		"cargo": "personal",
+	}, bossCookie)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("approve failed %d: %s", resp.StatusCode, body)
+	}
+
+	resp, _ = doJSON(t, client, http.MethodPost, env.server.URL+"/api/auth/login/setup-password", map[string]any{
+		"ci":               50000001,
+		"password":         "ClaveSegura1",
+		"confirm_password": "ClaveSegura1",
+	}, nil)
+	personalCookie := findCookie(resp, env.cfg.CookieName)
+
+	// Personal receives 403 on GET /api/auditoria
+	resp, _ = doJSON(t, client, http.MethodGet, env.server.URL+"/api/auditoria", nil, personalCookie)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for personal on /api/auditoria, got %d", resp.StatusCode)
+	}
+
+	// Boss updates role -> generates usuario_actualizado
+	resp, body = doJSON(t, client, http.MethodPatch, env.server.URL+"/api/usuarios/50000001", map[string]any{
+		"cargo": "asistente",
+	}, bossCookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update role failed %d: %s", resp.StatusCode, body)
+	}
+
+	// Boss resets password -> generates password_reseteado
+	resp, body = doJSON(t, client, http.MethodPost, env.server.URL+"/api/usuarios/50000001/reset-password", nil, bossCookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("reset password failed %d: %s", resp.StatusCode, body)
+	}
+
+	// Boss lists /api/auditoria -> contains all 3 actions
+	resp, body = doJSON(t, client, http.MethodGet, env.server.URL+"/api/auditoria", nil, bossCookie)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/auditoria failed %d: %s", resp.StatusCode, body)
+	}
+	var entries []domain.AuditEntry
+	if err := json.Unmarshal(body, &entries); err != nil {
+		t.Fatalf("unmarshal audit entries: %v", err)
+	}
+	seen := make(map[string]bool)
+	for _, e := range entries {
+		seen[e.Accion] = true
+	}
+	for _, want := range []string{"usuario_aprobado", "usuario_actualizado", "password_reseteado"} {
+		if !seen[want] {
+			t.Fatalf("expected audit action %q in %+v", want, entries)
+		}
 	}
 }

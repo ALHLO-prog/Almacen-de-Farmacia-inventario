@@ -4,7 +4,9 @@ mod app;
 mod backend;
 mod config;
 mod help_docs;
+mod metrics;
 mod network;
+mod ssh_client;
 mod system_net;
 mod theme;
 
@@ -14,8 +16,8 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Farmacia HLO — Control del Servidor")
-            .with_inner_size([620.0, 500.0])
-            .with_min_inner_size([540.0, 460.0]),
+            .with_inner_size([660.0, 560.0])
+            .with_min_inner_size([560.0, 480.0]),
         ..Default::default()
     };
 

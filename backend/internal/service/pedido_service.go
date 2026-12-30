@@ -110,6 +110,9 @@ func (s *PedidoService) CreateBulk(ctx context.Context, actor domain.Usuario, in
 			if lote.Cantidad <= 0 {
 				return domain.NewAppError(domain.ErrInsufficientStock, "ZERO_STOCK", fmt.Sprintf("El lote %s no tiene stock disponible.", lote.Codigo))
 			}
+			if IsLoteExpired(lote.Vencimiento, time.Now()) {
+				return domain.NewAppError(domain.ErrInvalidInput, "LOTE_EXPIRED", fmt.Sprintf("El lote %s está vencido y no puede agregarse al pedido.", lote.Codigo))
+			}
 			requestedByLote[lote.ID] += item.Cantidad
 			if requestedByLote[lote.ID] > lote.Cantidad {
 				return domain.NewAppError(

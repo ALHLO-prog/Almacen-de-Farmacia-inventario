@@ -2,13 +2,16 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import AddIcon from '@mui/icons-material/Add'
 import AssignmentIcon from '@mui/icons-material/Assignment'
 import AssignmentTurnedInIcon from '@mui/icons-material/AssignmentTurnedIn'
+import EventBusyIcon from '@mui/icons-material/EventBusy'
 import GroupOutlinedIcon from '@mui/icons-material/GroupOutlined'
 import InventoryIcon from '@mui/icons-material/Inventory'
 import LocalPharmacyIcon from '@mui/icons-material/LocalPharmacy'
 import LogoutIcon from '@mui/icons-material/Logout'
+import ManageHistoryIcon from '@mui/icons-material/ManageHistory'
 import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined'
 import {
   Avatar,
+  Badge,
   Box,
   Button,
   Divider,
@@ -19,6 +22,7 @@ import {
   Typography
 } from '@mui/material'
 import { useAuthMutations } from '../Queries/authQuery.jsx'
+import { useVencimientosQuery } from '../Queries/lotQuery.jsx'
 import { useUI } from '../context/UI.jsx'
 import { useUser } from '../context/useUser.jsx'
 import { getRoleLabel } from '../utils/roles.js'
@@ -28,7 +32,8 @@ export const SIDEBAR_WIDTH = 248
 const NAV_ITEMS = [
   { label: 'Inventario', to: '/inventario', icon: <InventoryIcon /> },
   { label: 'Pedidos', to: '/pedidos', icon: <AssignmentTurnedInIcon /> },
-  { label: 'Registros', to: '/registros', icon: <AssignmentIcon /> }
+  { label: 'Registros', to: '/registros', icon: <AssignmentIcon /> },
+  { label: 'Vencimientos', to: '/vencimientos', icon: <EventBusyIcon /> }
 ]
 
 function SideNav() {
@@ -36,7 +41,10 @@ function SideNav() {
   const navigate = useNavigate()
   const { user, clearUser, isManager } = useUser()
   const { logout } = useAuthMutations()
-  const { toggleMenu, closeMenu, closeRequests, openUsers, closeUsers } = useUI()
+  const { toggleMenu, closeMenu, closeRequests, openUsers, closeUsers, openAudit, closeAudit } = useUI()
+  const { vencidos, porVencer } = useVencimientosQuery(30, Boolean(user))
+  const alertTotal = vencidos.length + porVencer.length
+  const hasExpired = vencidos.length > 0
 
   const canViewUsers = isManager()
 
@@ -47,6 +55,7 @@ function SideNav() {
       closeMenu()
       closeRequests()
       closeUsers()
+      closeAudit()
       clearUser()
       navigate('/iniciasesion', { replace: true })
     }
@@ -142,7 +151,17 @@ function SideNav() {
               }}
             >
               <ListItemIcon sx={{ minWidth: 36, color: 'text.secondary' }}>
-                {item.icon}
+                {item.to === '/vencimientos' && alertTotal > 0 ? (
+                  <Badge
+                    badgeContent={alertTotal}
+                    color={hasExpired ? 'error' : 'warning'}
+                    max={99}
+                  >
+                    {item.icon}
+                  </Badge>
+                ) : (
+                  item.icon
+                )}
               </ListItemIcon>
               <ListItemText
                 primary={item.label}
@@ -156,26 +175,49 @@ function SideNav() {
         })}
 
         {canViewUsers && (
-          <ListItemButton
-            onClick={openUsers}
-            sx={{
-              flexGrow: 0,
-              borderRadius: 2,
-              py: 0.9,
-              px: 1.5
-            }}
-          >
-            <ListItemIcon sx={{ minWidth: 36, color: 'text.secondary' }}>
-              <GroupOutlinedIcon />
-            </ListItemIcon>
-            <ListItemText
-              primary='Personal'
-              primaryTypographyProps={{
-                fontWeight: 500,
-                fontSize: '0.92rem'
+          <>
+            <ListItemButton
+              onClick={openUsers}
+              sx={{
+                flexGrow: 0,
+                borderRadius: 2,
+                py: 0.9,
+                px: 1.5
               }}
-            />
-          </ListItemButton>
+            >
+              <ListItemIcon sx={{ minWidth: 36, color: 'text.secondary' }}>
+                <GroupOutlinedIcon />
+              </ListItemIcon>
+              <ListItemText
+                primary='Personal'
+                primaryTypographyProps={{
+                  fontWeight: 500,
+                  fontSize: '0.92rem'
+                }}
+              />
+            </ListItemButton>
+
+            <ListItemButton
+              onClick={openAudit}
+              sx={{
+                flexGrow: 0,
+                borderRadius: 2,
+                py: 0.9,
+                px: 1.5
+              }}
+            >
+              <ListItemIcon sx={{ minWidth: 36, color: 'text.secondary' }}>
+                <ManageHistoryIcon />
+              </ListItemIcon>
+              <ListItemText
+                primary='Historial de cambios'
+                primaryTypographyProps={{
+                  fontWeight: 500,
+                  fontSize: '0.92rem'
+                }}
+              />
+            </ListItemButton>
+          </>
         )}
       </List>
 

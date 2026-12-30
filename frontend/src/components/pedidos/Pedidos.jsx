@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import CheckCircleOutlinedIcon from '@mui/icons-material/CheckCircleOutlined'
+import PrintOutlinedIcon from '@mui/icons-material/PrintOutlined'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
@@ -8,7 +9,11 @@ import Dialog from '@mui/material/Dialog'
 import DialogActions from '@mui/material/DialogActions'
 import DialogContent from '@mui/material/DialogContent'
 import DialogTitle from '@mui/material/DialogTitle'
+import FormControl from '@mui/material/FormControl'
+import InputLabel from '@mui/material/InputLabel'
+import MenuItem from '@mui/material/MenuItem'
 import Paper from '@mui/material/Paper'
+import Select from '@mui/material/Select'
 import Snackbar from '@mui/material/Snackbar'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
@@ -18,8 +23,52 @@ import EditPedidoDialog from './EditPedidoDialog.jsx'
 import PendienteTabla from './PendienteTabla.jsx'
 import { useReqQuery } from '../../Queries/reqQuery.jsx'
 import { useUser } from '../../context/useUser.jsx'
+import { printDeliveryNote } from '../../utils/deliveryNotePdf.js'
 
 const EMPTY_SELECTION = { type: 'include', ids: new Set() }
+
+const MESES_ES = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre'
+]
+
+function normalizeDayKey(raw) {
+  if (!raw) return ''
+  const s = String(raw).trim()
+  return s.length >= 10 ? s.slice(0, 10) : s
+}
+
+function getTodayKey() {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function formatMonthLabel(ym) {
+  const parts = String(ym).split('-')
+  if (parts.length !== 2) return ym
+  const monthIdx = Number(parts[1]) - 1
+  const name = MESES_ES[monthIdx] || parts[1]
+  return `${name} ${parts[0]}`
+}
+
+function formatDayLabel(ymd) {
+  const parts = String(ymd).split('-')
+  if (parts.length !== 3) return ymd
+  return `${parts[2]}/${parts[1]}/${parts[0]}`
+}
 
 function getSelectedRows(rows, selectionModel) {
   if (!selectionModel) return []
@@ -30,7 +79,7 @@ function getSelectedRows(rows, selectionModel) {
 }
 
 function Pedidos() {
-  const { isManager } = useUser()
+  const { user, isManager } = useUser()
   const canReject = isManager()
   const { data, isLoading, isError, error, updateCantidad, acceptBulk, rejectPedido } = useReqQuery()
 
@@ -50,6 +99,60 @@ function Pedidos() {
     () => pedidos.filter((pedido) => pedido.estado === 'completado'),
     [pedidos]
   )
+
+  const availableMonths = useMemo(() => {
+    const set = new Set()
+    completados.forEach((p) => {
+      const day = normalizeDayKey(p.fecha)
+      if (day.length >= 7) set.add(day.slice(0, 7))
+    })
+    return Array.from(set).sort((a, b) => b.localeCompare(a))
+  }, [completados])
+
+  const [selectedMonth, setSelectedMonth] = useState('')
+  const [selectedDay, setSelectedDay] = useState('')
+
+  useEffect(() => {
+    if (availableMonths.length === 0) {
+      if (selectedMonth !== '') setSelectedMonth('')
+      return
+    }
+    if (!availableMonths.includes(selectedMonth)) {
+      const todayMonth = getTodayKey().slice(0, 7)
+      setSelectedMonth(availableMonths.includes(todayMonth) ? todayMonth : availableMonths[0])
+    }
+  }, [availableMonths, selectedMonth])
+
+  const availableDays = useMemo(() => {
+    if (!selectedMonth) return []
+    const counts = new Map()
+    completados.forEach((p) => {
+      const day = normalizeDayKey(p.fecha)
+      if (day.startsWith(`${selectedMonth}-`)) {
+        counts.set(day, (counts.get(day) || 0) + 1)
+      }
+    })
+    return Array.from(counts.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([day, count]) => ({ day, count }))
+  }, [completados, selectedMonth])
+
+  useEffect(() => {
+    if (availableDays.length === 0) {
+      if (selectedDay !== '') setSelectedDay('')
+      return
+    }
+    const dayKeys = availableDays.map((d) => d.day)
+    if (!dayKeys.includes(selectedDay)) {
+      const today = getTodayKey()
+      setSelectedDay(dayKeys.includes(today) ? today : availableDays[0].day)
+    }
+  }, [availableDays, selectedDay])
+
+  const completadosDelDia = useMemo(() => {
+    if (!selectedDay) return []
+    return completados.filter((p) => normalizeDayKey(p.fecha) === selectedDay)
+  }, [completados, selectedDay])
 
   const selectedPedidos = useMemo(
     () => getSelectedRows(pendientes, selectionModel),
@@ -141,15 +244,76 @@ function Pedidos() {
 
         <Paper variant='outlined' sx={{ overflow: 'hidden', bgcolor: 'background.paper' }}>
           <Stack
-            direction='row'
-            alignItems='center'
+            direction={{ xs: 'column', sm: 'row' }}
+            spacing={1}
+            alignItems={{ xs: 'stretch', sm: 'center' }}
+            justifyContent='space-between'
             sx={{ px: 2, py: 1.5, borderBottom: '1px solid #e5e7eb' }}
           >
             <Typography variant='subtitle1' sx={{ fontWeight: 700 }}>
               Completados
             </Typography>
+            <Button
+              variant='outlined'
+              size='small'
+              startIcon={<PrintOutlinedIcon fontSize='small' />}
+              disabled={completadosDelDia.length === 0}
+              onClick={() => {
+                const opened = printDeliveryNote({
+                  pedidos: completadosDelDia,
+                  responsable: user?.nombre || '',
+                  fechaLabel: selectedDay ? formatDayLabel(selectedDay) : ''
+                })
+                if (!opened) {
+                  setSuccessMsg('Permite las ventanas emergentes del navegador para generar el PDF.')
+                }
+              }}
+            >
+              Nota de entrega (PDF)
+            </Button>
           </Stack>
-          <CompletadoTabla data={completados} isLoading={isLoading} />
+
+          {availableMonths.length > 0 && (
+            <Stack
+              direction={{ xs: 'column', sm: 'row' }}
+              spacing={1.5}
+              sx={{ px: 2, py: 1.25, borderBottom: '1px solid #e5e7eb', bgcolor: '#f9fafb' }}
+            >
+              <FormControl size='small' sx={{ minWidth: 165, flex: 1, bgcolor: 'background.paper' }}>
+                <InputLabel id='completados-mes-label'>Mes</InputLabel>
+                <Select
+                  labelId='completados-mes-label'
+                  label='Mes'
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(e.target.value)}
+                >
+                  {availableMonths.map((ym) => (
+                    <MenuItem key={ym} value={ym}>
+                      {formatMonthLabel(ym)}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+
+              <FormControl size='small' sx={{ minWidth: 165, flex: 1, bgcolor: 'background.paper' }}>
+                <InputLabel id='completados-dia-label'>Día</InputLabel>
+                <Select
+                  labelId='completados-dia-label'
+                  label='Día'
+                  value={selectedDay}
+                  onChange={(e) => setSelectedDay(e.target.value)}
+                >
+                  {availableDays.map(({ day, count }) => (
+                    <MenuItem key={day} value={day}>
+                      {`${formatDayLabel(day)} (${count})`}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Stack>
+          )}
+
+          <CompletadoTabla data={completadosDelDia} isLoading={isLoading} />
         </Paper>
       </Box>
 

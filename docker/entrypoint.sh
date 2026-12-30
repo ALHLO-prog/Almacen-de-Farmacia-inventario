@@ -3,11 +3,15 @@ set -eu
 
 BACKEND_PORT="${PORT:-3000}"
 PROXY_PORT="${PROXY_PORT:-8080}"
+HTTPS_PROXY_PORT="${HTTPS_PROXY_PORT:-8443}"
 APP_DOMAIN="${APP_DOMAIN:-farmacia.local}"
 
 export PORT="$BACKEND_PORT"
 export PROXY_PORT="$PROXY_PORT"
+export HTTPS_PROXY_PORT="$HTTPS_PROXY_PORT"
 export APP_DOMAIN="$APP_DOMAIN"
+
+mkdir -p /data/caddy/data /data/caddy/config
 
 /app/server &
 SERVER_PID=$!
@@ -53,7 +57,7 @@ fi
 caddy run --config /app/Caddyfile --adapter caddyfile &
 CADDY_PID=$!
 
-echo "Farmacia HLO LAN ready: http://${APP_DOMAIN} (proxy :${PROXY_PORT} -> api 127.0.0.1:${BACKEND_PORT})"
+echo "Farmacia HLO LAN ready: http://${APP_DOMAIN} & https://${APP_DOMAIN} (CA cert: /certificado-ca.crt)"
 
 # Exit as soon as either process terminates so Docker can restart the container cleanly.
 while kill -0 "$SERVER_PID" 2>/dev/null && kill -0 "$CADDY_PID" 2>/dev/null; do

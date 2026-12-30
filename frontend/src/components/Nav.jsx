@@ -6,6 +6,7 @@ import CloseIcon from '@mui/icons-material/Close'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined'
 import GroupOutlinedIcon from '@mui/icons-material/GroupOutlined'
 import LogoutIcon from '@mui/icons-material/Logout'
+import ManageHistoryIcon from '@mui/icons-material/ManageHistory'
 import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined'
 import {
   Alert,
@@ -32,6 +33,7 @@ import {
   useMediaQuery,
   useTheme
 } from '@mui/material'
+import AuditoriaDialog from './AuditoriaDialog.jsx'
 import SolicitudesDialog from './SolicitudesDialog.jsx'
 import UsuariosDialog from './UsuariosDialog.jsx'
 import { useAuthMutations, useRequestsQuery } from '../Queries/authQuery.jsx'
@@ -44,7 +46,19 @@ import { useUser } from '../context/useUser.jsx'
 const ROUTE_TITLES = {
   '/inventario': 'Inventario de medicamentos',
   '/pedidos': 'Pedidos',
+  '/vencimientos': 'Control de vencimientos',
   '/registros': 'Registros de movimientos'
+}
+
+function isLoteExpired(rawVencimiento) {
+  if (!rawVencimiento) return false
+  const datePart = String(rawVencimiento).trim().slice(0, 10)
+  const parts = datePart.split('-').map(Number)
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return false
+  const expiry = new Date(parts[0], parts[1] - 1, parts[2])
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return expiry.getTime() < today.getTime()
 }
 
 function OrderDrawer({ open, onClose }) {
@@ -66,13 +80,17 @@ function OrderDrawer({ open, onClose }) {
       .filter((item) => item.lote_id === loteId)
       .reduce((sum, item) => sum + (Number(item.cantidad) || 0), 0)
 
-  // Only show lotes that still have available stock (accounting for items already added to the draft).
-  const availableLotes = loteData
+  // Only show non-expired lotes that still have available stock (accounting for items already added to the draft).
+  const lotesWithStock = loteData
     .map((lote) => ({
       ...lote,
-      disponible: Math.max(0, lote.cantidad - getReservedForLote(lote.id))
+      disponible: Math.max(0, lote.cantidad - getReservedForLote(lote.id)),
+      vencido: isLoteExpired(lote.vencimiento)
     }))
     .filter((lote) => lote.disponible > 0)
+
+  const expiredHiddenCount = lotesWithStock.filter((lote) => lote.vencido).length
+  const availableLotes = lotesWithStock.filter((lote) => !lote.vencido)
 
   const selectedLote = availableLotes.find((l) => l.id === Number(selectedLoteId)) ?? null
   const medWithoutStock = Boolean(selectedMed) && availableLotes.length === 0
@@ -169,7 +187,7 @@ function OrderDrawer({ open, onClose }) {
         <Box sx={{ p: 2.5, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
           {localError && <Alert severity='error'>{localError}</Alert>}
           <Alert severity='info' sx={{ py: 0.5 }}>
-            Solo se muestran lotes con stock disponible y no puedes superar la cantidad en almacén.
+            Solo se muestran lotes vigentes con stock disponible y no puedes superar la cantidad en almacén.
           </Alert>
           <Autocomplete
             options={medData}
@@ -237,9 +255,18 @@ function OrderDrawer({ open, onClose }) {
               })}
             </Select>
           </FormControl>
+          {expiredHiddenCount > 0 && (
+            <Alert severity='error' sx={{ py: 0.5 }}>
+              {expiredHiddenCount === 1
+                ? 'Se ocultó 1 lote vencido de este medicamento. Revísalo en la pestaña Vencimientos.'
+                : `Se ocultaron ${expiredHiddenCount} lotes vencidos de este medicamento. Revísalos en la pestaña Vencimientos.`}
+            </Alert>
+          )}
           {medWithoutStock && (
             <Alert severity='warning' sx={{ py: 0.5 }}>
-              Este medicamento no tiene lotes con stock disponible para agregar al pedido.
+              {expiredHiddenCount > 0
+                ? 'Este medicamento no tiene lotes vigentes con stock disponible.'
+                : 'Este medicamento no tiene lotes con stock disponible para agregar al pedido.'}
             </Alert>
           )}
           <Box sx={{ display: 'flex', gap: 1.5 }}>
@@ -380,7 +407,10 @@ function Nav() {
     closeRequests,
     usersOpen,
     openUsers,
-    closeUsers
+    closeUsers,
+    auditOpen,
+    openAudit,
+    closeAudit
   } = useUI()
 
   const canCreateOrders = isAuthenticated
@@ -397,6 +427,7 @@ function Nav() {
       closeMenu()
       closeRequests()
       closeUsers()
+      closeAudit()
       clearUser()
       navigate('/iniciasesion', { replace: true })
     }
@@ -447,9 +478,14 @@ function Nav() {
           {/* Mobile action icons (desktop sidebar hosts nav/profile/logout/CTA) */}
           <Box sx={{ display: { xs: 'flex', md: 'none' }, alignItems: 'center', gap: 0.5 }}>
             {canViewUsers && (
-              <IconButton color='inherit' aria-label='Personal' onClick={openUsers}>
-                <GroupOutlinedIcon />
-              </IconButton>
+              <>
+                <IconButton color='inherit' aria-label='Personal' onClick={openUsers}>
+                  <GroupOutlinedIcon />
+                </IconButton>
+                <IconButton color='inherit' aria-label='Historial de cambios' onClick={openAudit}>
+                  <ManageHistoryIcon />
+                </IconButton>
+              </>
             )}
             {canManageRequests && (
               <IconButton color='inherit' aria-label='Solicitudes de registro' onClick={openRequests}>
@@ -512,6 +548,7 @@ function Nav() {
       {canCreateOrders && <OrderDrawer open={menuOpen} onClose={closeMenu} />}
       {canManageRequests && <SolicitudesDialog open={requestsOpen} onClose={closeRequests} />}
       {canViewUsers && <UsuariosDialog open={usersOpen} onClose={closeUsers} />}
+      {canViewUsers && <AuditoriaDialog open={auditOpen} onClose={closeAudit} />}
     </>
   )
 }

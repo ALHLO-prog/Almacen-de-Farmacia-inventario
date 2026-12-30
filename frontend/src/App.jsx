@@ -16,6 +16,7 @@ import SignIn from './components/log/signin.jsx'
 import SignUp from './components/log/signup.jsx'
 import Pedidos from './components/pedidos/Pedidos.jsx'
 import Registros from './components/registros/Registros.jsx'
+import Vencimientos from './components/vencimientos/Vencimientos.jsx'
 import { useUI } from './context/UI.jsx'
 import { useUser } from './context/useUser.jsx'
 import { useRealtimeEvents } from './hooks/useRealtimeEvents.js'
@@ -140,6 +141,10 @@ function App() {
               <Route
                 path='/pedidos'
                 element={isAuthenticated ? <Pedidos /> : <Navigate to='/iniciasesion' replace />}
+              />
+              <Route
+                path='/vencimientos'
+                element={isAuthenticated ? <Vencimientos /> : <Navigate to='/iniciasesion' replace />}
               />
               <Route
                 path='/registros'
