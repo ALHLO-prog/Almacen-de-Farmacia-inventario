@@ -143,18 +143,11 @@ function Pedidos() {
           <Stack
             direction='row'
             alignItems='center'
-            justifyContent='space-between'
             sx={{ px: 2, py: 1.5, borderBottom: '1px solid #e5e7eb' }}
           >
             <Typography variant='subtitle1' sx={{ fontWeight: 700 }}>
               Completados
             </Typography>
-            <Chip
-              label={completados.length}
-              size='small'
-              color={completados.length > 0 ? 'success' : 'default'}
-              sx={{ fontWeight: 700 }}
-            />
           </Stack>
           <CompletadoTabla data={completados} isLoading={isLoading} />
         </Paper>

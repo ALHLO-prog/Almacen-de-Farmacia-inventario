@@ -79,7 +79,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 	loteSvc := service.NewLoteService(database, loteRepo, medRepo, regRepo, hub)
 	pedSvc := service.NewPedidoService(database, pedRepo, loteRepo, regRepo, hub)
 	regSvc := service.NewRegistroService(database, regRepo, loteRepo, hub)
-	exportSvc := service.NewExportService(database, loteRepo)
+	exportSvc := service.NewExportService(database, loteRepo, regRepo)
 	limiter := service.NewRateLimiter(1000, time.Minute)
 
 	router := httpapi.NewRouter(httpapi.Dependencies{
@@ -588,5 +588,115 @@ func TestPedidosCreateStockChecksEditAndAcceptSameLote(t *testing.T) {
 	_ = json.Unmarshal(body, &completed)
 	if len(completed) != 2 {
 		t.Fatalf("expected 2 completado pedidos, got %d", len(completed))
+	}
+}
+
+func TestLotesUltimoSalidaPorConcentracion(t *testing.T) {
+	env := setupTestEnv(t)
+	client := env.server.Client()
+
+	resp, body := doJSON(t, client, http.MethodPost, env.server.URL+"/api/auth/login/setup-password", map[string]any{
+		"ci":               10000001,
+		"password":         "ClaveSegura1",
+		"confirm_password": "ClaveSegura1",
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("boss setup failed %d: %s", resp.StatusCode, body)
+	}
+	bossCookie := findCookie(resp, env.cfg.CookieName)
+	if bossCookie == nil {
+		t.Fatalf("missing session cookie")
+	}
+
+	// Create Cloruro de Sodio with two concentrations (0.9% and 0.45%), two lotes each
+	resp, body = doJSON(t, client, http.MethodPost, env.server.URL+"/api/meds", map[string]any{
+		"nombre": "Cloruro de Sodio",
+		"tipo":   "Solución",
+	}, bossCookie)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create med failed %d: %s", resp.StatusCode, body)
+	}
+	var med domain.Medicamento
+	_ = json.Unmarshal(body, &med)
+
+	createLote := func(codigo, conc string, cantidad int) domain.Lote {
+		resp, body := doJSON(t, client, http.MethodPost, env.server.URL+"/api/lotes", map[string]any{
+			"medicamento_id": med.ID,
+			"codigo":         codigo,
+			"concentracion":  conc,
+			"cantidad":       cantidad,
+		}, bossCookie)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("create lote %s failed %d: %s", codigo, resp.StatusCode, body)
+		}
+		var l domain.Lote
+		_ = json.Unmarshal(body, &l)
+		return l
+	}
+
+	l09A := createLote("CL09-A", "0.9%", 50)
+	l09B := createLote("CL09-B", "0.9%", 50)
+	l045A := createLote("CL45-A", "0.45%", 40)
+	l045B := createLote("CL45-B", "0.45%", 40)
+
+	// Initially no salidas -> none marked ultimo_salida
+	resp, body = doJSON(t, client, http.MethodGet, fmt.Sprintf("%s/api/meds/%d/lotes", env.server.URL, med.ID), nil, bossCookie)
+	var lotes []domain.Lote
+	_ = json.Unmarshal(body, &lotes)
+	for _, l := range lotes {
+		if l.UltimoSalida {
+			t.Fatalf("expected no ultimo_salida before any salida, got %+v", l)
+		}
+	}
+
+	// Perform salida on CL09-A and CL45-A
+	for _, item := range []domain.Lote{l09A, l045A} {
+		resp, body = doJSON(t, client, http.MethodPost, env.server.URL+"/api/registros/movimiento-directo", map[string]any{
+			"medicamento_id":   med.ID,
+			"lote_id":          item.ID,
+			"expected_version": item.Version,
+			"entrada":          0,
+			"salida":           5,
+			"nota":             "Salida prueba",
+		}, bossCookie)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("movimiento-directo for %s failed %d: %s", item.Codigo, resp.StatusCode, body)
+		}
+	}
+
+	// Both CL09-A (0.9%) and CL45-A (0.45%) should be marked ultimo_salida=true
+	resp, body = doJSON(t, client, http.MethodGet, fmt.Sprintf("%s/api/meds/%d/lotes", env.server.URL, med.ID), nil, bossCookie)
+	lotes = nil
+	_ = json.Unmarshal(body, &lotes)
+	flags := make(map[string]bool)
+	for _, l := range lotes {
+		flags[l.Codigo] = l.UltimoSalida
+	}
+	if !flags[l09A.Codigo] || flags[l09B.Codigo] || !flags[l045A.Codigo] || flags[l045B.Codigo] {
+		t.Fatalf("expected CL09-A and CL45-A marked ultimo_salida, got %+v", flags)
+	}
+
+	// Perform newer salida on CL09-B -> flag for 0.9% moves to CL09-B while 0.45% stays on CL45-A
+	resp, body = doJSON(t, client, http.MethodPost, env.server.URL+"/api/registros/movimiento-directo", map[string]any{
+		"medicamento_id":   med.ID,
+		"lote_id":          l09B.ID,
+		"expected_version": l09B.Version,
+		"entrada":          0,
+		"salida":           3,
+		"nota":             "Salida más reciente 0.9%",
+	}, bossCookie)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("movimiento-directo for CL09-B failed %d: %s", resp.StatusCode, body)
+	}
+
+	resp, body = doJSON(t, client, http.MethodGet, fmt.Sprintf("%s/api/meds/%d/lotes", env.server.URL, med.ID), nil, bossCookie)
+	lotes = nil
+	_ = json.Unmarshal(body, &lotes)
+	flags = make(map[string]bool)
+	for _, l := range lotes {
+		flags[l.Codigo] = l.UltimoSalida
+	}
+	if flags[l09A.Codigo] || !flags[l09B.Codigo] || !flags[l045A.Codigo] || flags[l045B.Codigo] {
+		t.Fatalf("expected CL09-B and CL45-A marked ultimo_salida, got %+v", flags)
 	}
 }

@@ -17,11 +17,19 @@ export const useUsersQuery = (enabled = true) => {
     }
   })
 
+  const resetPassword = useMutation({
+    mutationFn: (ci) => usuariosApi.resetPassword(ci),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['usuarios'] })
+    }
+  })
+
   return {
     data: query.data ?? [],
     isLoading: query.isLoading,
     isError: query.isError,
     error: query.error,
-    updateUser
+    updateUser,
+    resetPassword
   }
 }

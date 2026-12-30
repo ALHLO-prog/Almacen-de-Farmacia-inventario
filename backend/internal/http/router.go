@@ -77,6 +77,7 @@ func NewRouter(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /api/usuarios", authedRoles(managers, userH.List))
 	mux.HandleFunc("GET /api/usuarios/{ci}", authed(userH.GetByCI))
 	mux.HandleFunc("PATCH /api/usuarios/{ci}", authedRoles(jefeOnly, userH.Update))
+	mux.HandleFunc("POST /api/usuarios/{ci}/reset-password", authedRoles(jefeOnly, userH.ResetPassword))
 
 	// Medicamentos
 	mux.HandleFunc("GET /api/meds", authed(medH.List))
@@ -87,8 +88,9 @@ func NewRouter(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /api/meds/{id}/lotes", authed(loteH.ListByMedicamento))
 	mux.HandleFunc("POST /api/lotes", authed(loteH.Create))
 
-	// Inventario export (solo jefe_almacen y asistente)
+	// Inventario export (solo jefe_almacen y asistente) y respaldo DB (solo jefe_almacen)
 	mux.HandleFunc("GET /api/inventario/export", authedRoles(managers, exportH.ExportInventory))
+	mux.HandleFunc("GET /api/backup/db", authedRoles(jefeOnly, exportH.ExportDatabaseBackup))
 
 	// Pedidos
 	mux.HandleFunc("GET /api/pedidos", authed(pedH.List))
@@ -99,6 +101,7 @@ func NewRouter(deps Dependencies) http.Handler {
 
 	// Registros
 	mux.HandleFunc("GET /api/registros", authed(regH.List))
+	mux.HandleFunc("GET /api/registros/export", authedRoles(managers, exportH.ExportRegistros))
 	mux.HandleFunc("POST /api/registros/movimiento-directo", authed(regH.CreateDirectMovement))
 	mux.HandleFunc("PATCH /api/registros/{id}/nota", authed(regH.UpdateNota))
 

@@ -20,6 +20,9 @@ export const useUI = create((set) => ({
   openRequests: () => set({ requestsOpen: true }),
   closeRequests: () => set({ requestsOpen: false }),
   toggleRequests: () => set((state) => ({ requestsOpen: !state.requestsOpen })),
+  usersOpen: false,
+  openUsers: () => set({ usersOpen: true }),
+  closeUsers: () => set({ usersOpen: false }),
   pedidoData: {
     items: [],
     fecha: formatDate(new Date())

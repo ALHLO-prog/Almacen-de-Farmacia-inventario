@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -17,13 +19,15 @@ import (
 type ExportService struct {
 	db       *db.DB
 	loteRepo *repository.LoteRepository
+	regRepo  *repository.RegistroRepository
 	nowFn    func() time.Time
 }
 
-func NewExportService(database *db.DB, loteRepo *repository.LoteRepository) *ExportService {
+func NewExportService(database *db.DB, loteRepo *repository.LoteRepository, regRepo *repository.RegistroRepository) *ExportService {
 	return &ExportService{
 		db:       database,
 		loteRepo: loteRepo,
+		regRepo:  regRepo,
 		nowFn:    func() time.Time { return time.Now() },
 	}
 }
@@ -57,6 +61,33 @@ func (s *ExportService) BuildInventoryExcel(ctx context.Context, actor domain.Us
 	if err != nil {
 		return "", nil, fmt.Errorf("render inventory excel: %w", err)
 	}
+	return filename, data, nil
+}
+
+// BuildDatabaseBackup creates a consistent online SQLite snapshot via VACUUM INTO.
+// Restricted strictly to jefe_almacen.
+func (s *ExportService) BuildDatabaseBackup(ctx context.Context, actor domain.Usuario) (string, []byte, error) {
+	if actor.Cargo != domain.RoleJefeAlmacen {
+		return "", nil, domain.NewAppError(domain.ErrForbidden, "FORBIDDEN", "Solo el jefe de almacén puede descargar el respaldo de la base de datos.")
+	}
+
+	tmpDir, err := os.MkdirTemp("", "farmacia-backup-*")
+	if err != nil {
+		return "", nil, fmt.Errorf("create temp backup dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	tmpFile := filepath.Join(tmpDir, "backup.db")
+	if _, err := s.db.Write.ExecContext(ctx, "VACUUM INTO ?", tmpFile); err != nil {
+		return "", nil, fmt.Errorf("vacuum into backup file: %w", err)
+	}
+
+	data, err := os.ReadFile(tmpFile)
+	if err != nil {
+		return "", nil, fmt.Errorf("read backup file: %w", err)
+	}
+
+	filename := fmt.Sprintf("farmacia_backup_%s.db", s.nowFn().Format("2006-01-02"))
 	return filename, data, nil
 }
 

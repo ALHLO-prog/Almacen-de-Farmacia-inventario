@@ -83,6 +83,15 @@ export const usuariosApi = {
   async update({ ci, ...body }) {
     const data = await api.patch(`/usuarios/${ci}`, body)
     return assertUsuario(data)
+  },
+
+  /** @param {number} ci */
+  async resetPassword(ci) {
+    const data = await api.post(`/usuarios/${ci}/reset-password`)
+    return {
+      mensaje: data?.mensaje || 'Contraseña reseteada.',
+      usuario: assertUsuario(data?.usuario)
+    }
   }
 }
 
@@ -176,6 +185,22 @@ export const registrosApi = {
   async updateNota({ id, nota }) {
     const data = await api.patch(`/registros/${id}/nota`, { nota })
     return assertRegistro(data)
+  },
+
+  /** @param {{ month?: string, months?: number, from?: string, to?: string }} params */
+  async exportExcel({ month = '', months = 0, from = '', to = '' } = {}) {
+    const qs = new URLSearchParams()
+    if (month) qs.set('month', month)
+    else if (from && to) {
+      qs.set('from', from)
+      qs.set('to', to)
+    } else if (months > 0) {
+      qs.set('months', String(months))
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return api.download(`/registros/export${suffix}`, {
+      fallbackFilename: 'registros_farmacia.xlsx'
+    })
   }
 }
 
@@ -183,6 +208,12 @@ export const inventarioApi = {
   async exportExcel() {
     return api.download('/inventario/export', {
       fallbackFilename: 'inventario_farmacia.xlsx'
+    })
+  },
+
+  async downloadBackup() {
+    return api.download('/backup/db', {
+      fallbackFilename: 'farmacia_backup.db'
     })
   }
 }

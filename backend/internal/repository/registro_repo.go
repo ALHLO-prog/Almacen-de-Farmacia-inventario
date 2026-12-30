@@ -18,7 +18,7 @@ func NewRegistroRepository() *RegistroRepository {
 
 const registroSelectBase = `
 	SELECT r.id, r.medicamento_id, r.usuario_id, r.lote_id, r.fecha, r.entrada, r.salida, r.nota,
-	       m.nombre, m.tipo, l.codigo, u.nombre
+	       m.nombre, m.tipo, l.codigo, l.concentracion, u.nombre
 	FROM registros r
 	JOIN medicamentos m ON r.medicamento_id = m.id
 	JOIN lotes l        ON r.lote_id = l.id
@@ -38,16 +38,21 @@ func (r *RegistroRepository) Create(ctx context.Context, q db.Querier, medID, us
 
 func (r *RegistroRepository) GetByID(ctx context.Context, q db.Querier, id int64) (domain.Registro, error) {
 	var reg domain.Registro
+	var conc sql.NullString
 	err := q.QueryRowContext(ctx, registroSelectBase+" WHERE r.id = ?", id).Scan(
 		&reg.ID, &reg.MedicamentoID, &reg.UsuarioID, &reg.LoteID, &reg.Fecha,
 		&reg.Entrada, &reg.Salida, &reg.Nota,
-		&reg.MedicamentoNombre, &reg.Tipo, &reg.CodigoLote, &reg.NombreUsuario,
+		&reg.MedicamentoNombre, &reg.Tipo, &reg.CodigoLote, &conc, &reg.NombreUsuario,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.Registro{}, domain.ErrNotFound
 		}
 		return domain.Registro{}, fmt.Errorf("get registro: %w", err)
+	}
+	if conc.Valid {
+		s := conc.String
+		reg.Concentracion = &s
 	}
 	return reg, nil
 }
@@ -65,19 +70,7 @@ func (r *RegistroRepository) List(ctx context.Context, q db.Querier, limit, offs
 	}
 	defer rows.Close()
 
-	result := make([]domain.Registro, 0)
-	for rows.Next() {
-		var reg domain.Registro
-		if err := rows.Scan(
-			&reg.ID, &reg.MedicamentoID, &reg.UsuarioID, &reg.LoteID, &reg.Fecha,
-			&reg.Entrada, &reg.Salida, &reg.Nota,
-			&reg.MedicamentoNombre, &reg.Tipo, &reg.CodigoLote, &reg.NombreUsuario,
-		); err != nil {
-			return nil, fmt.Errorf("scan registro: %w", err)
-		}
-		result = append(result, reg)
-	}
-	return result, rows.Err()
+	return scanRegistros(rows)
 }
 
 func (r *RegistroRepository) UpdateNota(ctx context.Context, q db.Querier, id int64, nota string) (bool, error) {
@@ -90,4 +83,40 @@ func (r *RegistroRepository) UpdateNota(ctx context.Context, q db.Querier, id in
 		return false, fmt.Errorf("update registro nota rows affected: %w", err)
 	}
 	return n > 0, nil
+}
+
+// ListByDateRange returns registros whose ISO-8601 fecha falls in [startISO, endISOExclusive),
+// ordered chronologically ascending for monthly reports.
+func (r *RegistroRepository) ListByDateRange(ctx context.Context, q db.Querier, startISO, endISOExclusive string) ([]domain.Registro, error) {
+	rows, err := q.QueryContext(ctx,
+		registroSelectBase+" WHERE r.fecha >= ? AND r.fecha < ? ORDER BY r.fecha ASC, r.id ASC",
+		startISO, endISOExclusive,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list registros by date range: %w", err)
+	}
+	defer rows.Close()
+
+	return scanRegistros(rows)
+}
+
+func scanRegistros(rows *sql.Rows) ([]domain.Registro, error) {
+	result := make([]domain.Registro, 0)
+	for rows.Next() {
+		var reg domain.Registro
+		var conc sql.NullString
+		if err := rows.Scan(
+			&reg.ID, &reg.MedicamentoID, &reg.UsuarioID, &reg.LoteID, &reg.Fecha,
+			&reg.Entrada, &reg.Salida, &reg.Nota,
+			&reg.MedicamentoNombre, &reg.Tipo, &reg.CodigoLote, &conc, &reg.NombreUsuario,
+		); err != nil {
+			return nil, fmt.Errorf("scan registro: %w", err)
+		}
+		if conc.Valid {
+			s := conc.String
+			reg.Concentracion = &s
+		}
+		result = append(result, reg)
+	}
+	return result, rows.Err()
 }

@@ -134,3 +134,43 @@ func (s *UsuarioService) Update(ctx context.Context, actor domain.Usuario, ci in
 	}
 	return updated, nil
 }
+
+// ResetPassword clears password_hash and revokes all sessions so the user sets a new password on next login.
+func (s *UsuarioService) ResetPassword(ctx context.Context, actor domain.Usuario, ci int64) (domain.Usuario, error) {
+	if actor.Cargo != domain.RoleJefeAlmacen {
+		return domain.Usuario{}, domain.NewAppError(domain.ErrForbidden, "FORBIDDEN", "Solo el jefe de almacén puede resetear contraseñas.")
+	}
+	if ci <= 0 {
+		return domain.Usuario{}, domain.NewAppError(domain.ErrInvalidInput, "INVALID_CI", "Cédula no válida.")
+	}
+
+	var target domain.Usuario
+	err := s.db.WithTxImmediate(ctx, func(q db.Querier) error {
+		u, err := s.userRepo.GetByCI(ctx, q, ci)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.NewAppError(domain.ErrNotFound, "USER_NOT_FOUND", "Usuario no encontrado.")
+			}
+			return err
+		}
+		if !u.Activo {
+			return domain.NewAppError(domain.ErrConflict, "ACCOUNT_DISABLED", "Reactiva la cuenta antes de resetear su contraseña.")
+		}
+		if _, err := s.userRepo.ClearPassword(ctx, q, ci); err != nil {
+			return err
+		}
+		if err := s.authRepo.DeleteSessionsByUserCI(ctx, q, ci); err != nil {
+			return err
+		}
+		target = u
+		return nil
+	})
+	if err != nil {
+		return domain.Usuario{}, err
+	}
+
+	if s.hub != nil {
+		s.hub.Publish(events.EventUsuariosUpdated, ci, true)
+	}
+	return target, nil
+}

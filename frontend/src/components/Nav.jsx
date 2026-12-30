@@ -4,6 +4,7 @@ import AccountCircleIcon from '@mui/icons-material/AccountCircle'
 import AddIcon from '@mui/icons-material/Add'
 import CloseIcon from '@mui/icons-material/Close'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutlined'
+import GroupOutlinedIcon from '@mui/icons-material/GroupOutlined'
 import LogoutIcon from '@mui/icons-material/Logout'
 import NotificationsOutlinedIcon from '@mui/icons-material/NotificationsOutlined'
 import {
@@ -13,6 +14,7 @@ import {
   Badge,
   Box,
   Button,
+  Chip,
   Divider,
   Drawer,
   FormControl,
@@ -31,6 +33,7 @@ import {
   useTheme
 } from '@mui/material'
 import SolicitudesDialog from './SolicitudesDialog.jsx'
+import UsuariosDialog from './UsuariosDialog.jsx'
 import { useAuthMutations, useRequestsQuery } from '../Queries/authQuery.jsx'
 import { useLoteQuery } from '../Queries/lotQuery.jsx'
 import { useMedQuery } from '../Queries/medQuery.jsx'
@@ -106,6 +109,7 @@ function OrderDrawer({ open, onClose }) {
       {
         nombre: selectedMed.nombre,
         lote: selectedLote.codigo,
+        concentracion: selectedLote.concentracion?.trim() || '',
         cantidad: parsedQty
       }
     )
@@ -190,12 +194,47 @@ function OrderDrawer({ open, onClose }) {
                 setLocalError('')
               }}
               label='Lote'
+              renderValue={(value) => {
+                const chosen = availableLotes.find((l) => l.id === value)
+                if (!chosen) return ''
+                const conc = chosen.concentracion?.trim()
+                const base = conc
+                  ? `${chosen.codigo} · ${conc} (disponible: ${chosen.disponible})`
+                  : `${chosen.codigo} (disponible: ${chosen.disponible})`
+                return chosen.ultimo_salida ? `${base} — Lote que está saliendo` : base
+              }}
             >
-              {availableLotes.map((lote) => (
-                <MenuItem key={lote.id} value={lote.id}>
-                  {`${lote.codigo} (disponible: ${lote.disponible})`}
-                </MenuItem>
-              ))}
+              {availableLotes.map((lote) => {
+                const conc = lote.concentracion?.trim()
+                return (
+                  <MenuItem key={lote.id} value={lote.id}>
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 1,
+                        width: '100%',
+                        flexWrap: 'wrap'
+                      }}
+                    >
+                      <Typography variant='body2' component='span'>
+                        {conc
+                          ? `${lote.codigo} · ${conc} (disponible: ${lote.disponible})`
+                          : `${lote.codigo} (disponible: ${lote.disponible})`}
+                      </Typography>
+                      {lote.ultimo_salida && (
+                        <Chip
+                          label='Lote que está saliendo'
+                          size='small'
+                          color='warning'
+                          sx={{ height: 22, fontSize: '0.72rem', fontWeight: 600 }}
+                        />
+                      )}
+                    </Box>
+                  </MenuItem>
+                )
+              })}
             </Select>
           </FormControl>
           {medWithoutStock && (
@@ -273,7 +312,11 @@ function OrderDrawer({ open, onClose }) {
                   >
                     <ListItemText
                       primary={menuPedido[i]?.nombre}
-                      secondary={menuPedido[i]?.lote}
+                      secondary={
+                        menuPedido[i]?.concentracion
+                          ? `Lote ${menuPedido[i]?.lote} · ${menuPedido[i]?.concentracion}`
+                          : `Lote ${menuPedido[i]?.lote}`
+                      }
                     />
                     <Typography sx={{ fontWeight: 700, pr: 2 }}>
                       {menuPedido[i]?.cantidad}
@@ -334,11 +377,15 @@ function Nav() {
     closeMenu,
     requestsOpen,
     openRequests,
-    closeRequests
+    closeRequests,
+    usersOpen,
+    openUsers,
+    closeUsers
   } = useUI()
 
   const canCreateOrders = isAuthenticated
   const canManageRequests = isAuthenticated && isManager()
+  const canViewUsers = isAuthenticated && isManager()
   const { data: pendingRequests } = useRequestsQuery(canManageRequests)
   const pendingCount = pendingRequests.length
   const desktopTitle = ROUTE_TITLES[location.pathname] || 'Farmacia HLO'
@@ -349,6 +396,7 @@ function Nav() {
     } finally {
       closeMenu()
       closeRequests()
+      closeUsers()
       clearUser()
       navigate('/iniciasesion', { replace: true })
     }
@@ -398,6 +446,11 @@ function Nav() {
 
           {/* Mobile action icons (desktop sidebar hosts nav/profile/logout/CTA) */}
           <Box sx={{ display: { xs: 'flex', md: 'none' }, alignItems: 'center', gap: 0.5 }}>
+            {canViewUsers && (
+              <IconButton color='inherit' aria-label='Personal' onClick={openUsers}>
+                <GroupOutlinedIcon />
+              </IconButton>
+            )}
             {canManageRequests && (
               <IconButton color='inherit' aria-label='Solicitudes de registro' onClick={openRequests}>
                 <Badge badgeContent={pendingCount} color='warning' max={99}>
@@ -458,6 +511,7 @@ function Nav() {
 
       {canCreateOrders && <OrderDrawer open={menuOpen} onClose={closeMenu} />}
       {canManageRequests && <SolicitudesDialog open={requestsOpen} onClose={closeRequests} />}
+      {canViewUsers && <UsuariosDialog open={usersOpen} onClose={closeUsers} />}
     </>
   )
 }

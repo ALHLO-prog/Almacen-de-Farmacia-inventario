@@ -18,13 +18,29 @@ func NewLoteRepository() *LoteRepository {
 
 func (r *LoteRepository) ListByMedicamento(ctx context.Context, q db.Querier, medicamentoID int64) ([]domain.Lote, error) {
 	rows, err := q.QueryContext(ctx, `
-		SELECT id, medicamento_id, concentracion, codigo, vencimiento, cantidad, version
-		FROM lotes
-		WHERE medicamento_id = ?
-		ORDER BY CASE WHEN vencimiento IS NULL OR vencimiento = '' THEN 1 ELSE 0 END,
-		         vencimiento ASC,
-		         id ASC
-	`, medicamentoID)
+		WITH latest_out AS (
+			SELECT l.id AS lote_id,
+			       ROW_NUMBER() OVER (
+			           PARTITION BY LOWER(TRIM(COALESCE(l.concentracion, '')))
+			           ORDER BY r.fecha DESC, r.id DESC
+			       ) AS rn
+			FROM registros r
+			JOIN lotes l ON l.id = r.lote_id
+			WHERE r.medicamento_id = ?
+			  AND r.salida > 0
+			  AND l.cantidad > 0
+		)
+		SELECT l.id, l.medicamento_id, l.concentracion, l.codigo, l.vencimiento, l.cantidad, l.version,
+		       CASE WHEN lo.lote_id IS NOT NULL THEN 1 ELSE 0 END AS ultimo_salida
+		FROM lotes l
+		LEFT JOIN latest_out lo ON lo.lote_id = l.id AND lo.rn = 1
+		WHERE l.medicamento_id = ?
+		ORDER BY LOWER(TRIM(COALESCE(l.concentracion, ''))) ASC,
+		         CASE WHEN lo.lote_id IS NOT NULL THEN 0 ELSE 1 END ASC,
+		         CASE WHEN l.vencimiento IS NULL OR l.vencimiento = '' THEN 1 ELSE 0 END ASC,
+		         l.vencimiento ASC,
+		         l.id ASC
+	`, medicamentoID, medicamentoID)
 	if err != nil {
 		return nil, fmt.Errorf("list lotes by medicamento: %w", err)
 	}
@@ -32,7 +48,7 @@ func (r *LoteRepository) ListByMedicamento(ctx context.Context, q db.Querier, me
 
 	result := make([]domain.Lote, 0)
 	for rows.Next() {
-		l, err := scanLote(rows)
+		l, err := scanLoteWithUltimoSalida(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -157,10 +173,11 @@ func (r *LoteRepository) ApplyStockDelta(ctx context.Context, q db.Querier, lote
 	return n > 0, nil
 }
 
-func scanLote(rows *sql.Rows) (domain.Lote, error) {
+func scanLoteWithUltimoSalida(rows *sql.Rows) (domain.Lote, error) {
 	var l domain.Lote
 	var conc, venc sql.NullString
-	if err := rows.Scan(&l.ID, &l.MedicamentoID, &conc, &l.Codigo, &venc, &l.Cantidad, &l.Version); err != nil {
+	var ultimoSalida int
+	if err := rows.Scan(&l.ID, &l.MedicamentoID, &conc, &l.Codigo, &venc, &l.Cantidad, &l.Version, &ultimoSalida); err != nil {
 		return domain.Lote{}, fmt.Errorf("scan lote: %w", err)
 	}
 	if conc.Valid {
@@ -171,5 +188,6 @@ func scanLote(rows *sql.Rows) (domain.Lote, error) {
 		s := venc.String
 		l.Vencimiento = &s
 	}
+	l.UltimoSalida = ultimoSalida == 1
 	return l, nil
 }

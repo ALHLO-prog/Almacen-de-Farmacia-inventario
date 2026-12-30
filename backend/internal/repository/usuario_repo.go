@@ -114,6 +114,22 @@ func (r *UsuarioRepository) SetPasswordIfUnset(ctx context.Context, q db.Querier
 	return n > 0, nil
 }
 
+func (r *UsuarioRepository) ClearPassword(ctx context.Context, q db.Querier, ci int64) (bool, error) {
+	res, err := q.ExecContext(ctx, `
+		UPDATE usuarios
+		SET password_hash = NULL
+		WHERE ci = ?
+	`, ci)
+	if err != nil {
+		return false, fmt.Errorf("clear password: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("clear password rows affected: %w", err)
+	}
+	return n > 0, nil
+}
+
 func (r *UsuarioRepository) UpdateRoleAndActive(ctx context.Context, q db.Querier, ci int64, cargo string, activo bool) (bool, error) {
 	res, err := q.ExecContext(ctx, `
 		UPDATE usuarios

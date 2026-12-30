@@ -2,14 +2,13 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import AddIcon from '@mui/icons-material/Add'
 import AssignmentIcon from '@mui/icons-material/Assignment'
 import AssignmentTurnedInIcon from '@mui/icons-material/AssignmentTurnedIn'
-import HowToRegOutlinedIcon from '@mui/icons-material/HowToRegOutlined'
+import GroupOutlinedIcon from '@mui/icons-material/GroupOutlined'
 import InventoryIcon from '@mui/icons-material/Inventory'
 import LocalPharmacyIcon from '@mui/icons-material/LocalPharmacy'
 import LogoutIcon from '@mui/icons-material/Logout'
 import PersonOutlinedIcon from '@mui/icons-material/PersonOutlined'
 import {
   Avatar,
-  Badge,
   Box,
   Button,
   Divider,
@@ -19,7 +18,7 @@ import {
   ListItemText,
   Typography
 } from '@mui/material'
-import { useAuthMutations, useRequestsQuery } from '../Queries/authQuery.jsx'
+import { useAuthMutations } from '../Queries/authQuery.jsx'
 import { useUI } from '../context/UI.jsx'
 import { useUser } from '../context/useUser.jsx'
 import { getRoleLabel } from '../utils/roles.js'
@@ -37,11 +36,9 @@ function SideNav() {
   const navigate = useNavigate()
   const { user, clearUser, isManager } = useUser()
   const { logout } = useAuthMutations()
-  const { toggleMenu, closeMenu, openRequests, closeRequests } = useUI()
+  const { toggleMenu, closeMenu, closeRequests, openUsers, closeUsers } = useUI()
 
-  const canManageRequests = isManager()
-  const { data: pendingRequests } = useRequestsQuery(canManageRequests)
-  const pendingCount = pendingRequests.length
+  const canViewUsers = isManager()
 
   const handleLogout = async () => {
     try {
@@ -49,6 +46,7 @@ function SideNav() {
     } finally {
       closeMenu()
       closeRequests()
+      closeUsers()
       clearUser()
       navigate('/iniciasesion', { replace: true })
     }
@@ -117,7 +115,7 @@ function SideNav() {
       </Box>
 
       {/* Navigation items */}
-      <List sx={{ px: 1.5, py: 2, flexGrow: 1, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+      <List sx={{ px: 1.5, py: 1.5, flexGrow: 1, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
         {NAV_ITEMS.map((item) => {
           const active = location.pathname === item.to
           return (
@@ -127,8 +125,9 @@ function SideNav() {
               to={item.to}
               selected={active}
               sx={{
+                flexGrow: 0,
                 borderRadius: 2,
-                py: 1.1,
+                py: 0.9,
                 px: 1.5,
                 '&.Mui-selected': {
                   bgcolor: 'primary.light',
@@ -142,40 +141,38 @@ function SideNav() {
                 }
               }}
             >
-              <ListItemIcon sx={{ minWidth: 38, color: 'text.secondary' }}>
+              <ListItemIcon sx={{ minWidth: 36, color: 'text.secondary' }}>
                 {item.icon}
               </ListItemIcon>
               <ListItemText
                 primary={item.label}
                 primaryTypographyProps={{
                   fontWeight: active ? 600 : 500,
-                  fontSize: '0.95rem'
+                  fontSize: '0.92rem'
                 }}
               />
             </ListItemButton>
           )
         })}
 
-        {canManageRequests && (
+        {canViewUsers && (
           <ListItemButton
-            onClick={openRequests}
+            onClick={openUsers}
             sx={{
+              flexGrow: 0,
               borderRadius: 2,
-              py: 1.1,
-              px: 1.5,
-              mt: 0.5
+              py: 0.9,
+              px: 1.5
             }}
           >
-            <ListItemIcon sx={{ minWidth: 38, color: 'text.secondary' }}>
-              <Badge badgeContent={pendingCount} color='warning' max={99}>
-                <HowToRegOutlinedIcon />
-              </Badge>
+            <ListItemIcon sx={{ minWidth: 36, color: 'text.secondary' }}>
+              <GroupOutlinedIcon />
             </ListItemIcon>
             <ListItemText
-              primary='Solicitudes'
+              primary='Personal'
               primaryTypographyProps={{
-                fontWeight: pendingCount > 0 ? 600 : 500,
-                fontSize: '0.95rem'
+                fontWeight: 500,
+                fontSize: '0.92rem'
               }}
             />
           </ListItemButton>

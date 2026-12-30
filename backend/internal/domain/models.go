@@ -86,6 +86,7 @@ type Lote struct {
 	Vencimiento   *string `json:"vencimiento"`
 	Cantidad      int     `json:"cantidad"`
 	Version       int     `json:"version"`
+	UltimoSalida  bool    `json:"ultimo_salida,omitempty"`
 }
 
 // Pedido represents a medication order joined with display metadata.
@@ -116,10 +117,11 @@ type Registro struct {
 	Entrada           int    `json:"entrada"`
 	Salida            int    `json:"salida"`
 	Nota              string `json:"nota"`
-	MedicamentoNombre string `json:"medicamento_nombre"`
-	Tipo              string `json:"tipo"`
-	CodigoLote        string `json:"codigo_lote"`
-	NombreUsuario     string `json:"nombre_usuario"`
+	MedicamentoNombre string  `json:"medicamento_nombre"`
+	Tipo              string  `json:"tipo"`
+	CodigoLote        string  `json:"codigo_lote"`
+	Concentracion     *string `json:"concentracion,omitempty"`
+	NombreUsuario     string  `json:"nombre_usuario"`
 }
 
 // InventoryExportRow represents a medicamento joined with an in-stock lote for Excel export.

@@ -90,7 +90,7 @@ func main() {
 	loteSvc := service.NewLoteService(database, loteRepo, medRepo, regRepo, hub)
 	pedSvc := service.NewPedidoService(database, pedRepo, loteRepo, regRepo, hub)
 	regSvc := service.NewRegistroService(database, regRepo, loteRepo, hub)
-	exportSvc := service.NewExportService(database, loteRepo)
+	exportSvc := service.NewExportService(database, loteRepo, regRepo)
 	limiter := service.NewRateLimiter(20, time.Minute)
 
 	// Periodic session cleanup to keep SQLite tiny.

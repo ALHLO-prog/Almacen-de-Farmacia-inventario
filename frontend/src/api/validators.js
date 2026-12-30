@@ -29,6 +29,7 @@
  * @property {string | null} vencimiento
  * @property {number} cantidad
  * @property {number} version
+ * @property {boolean} [ultimo_salida]
  *
  * @typedef {Object} Pedido
  * @property {number} id

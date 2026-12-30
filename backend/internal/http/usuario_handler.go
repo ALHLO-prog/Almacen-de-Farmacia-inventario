@@ -58,3 +58,21 @@ func (h *UsuarioHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, updated)
 }
+
+func (h *UsuarioHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
+	actor, _ := userFromContext(r.Context())
+	ci, err := parsePathInt64(r, "ci")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	target, err := h.svc.ResetPassword(r.Context(), actor, ci)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mensaje": "Contraseña reseteada. El usuario deberá crear una nueva en su próximo inicio de sesión.",
+		"usuario": target,
+	})
+}
